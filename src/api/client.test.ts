@@ -3,7 +3,7 @@ import type { ApiChannel } from '@/api/settings';
 import * as context from '@/st/context';
 import type { STContext } from '@/st/context';
 import { RESUMMARY_THINKING_CHECKLIST, RESUMMARY_THINKING_PREFILL } from '@/memory/prompts';
-import { buildRequestBody, requestCompletion } from './client';
+import { ApiError, buildRequestBody, requestCompletion } from './client';
 
 const channel: ApiChannel = {
   id: 'ch1',
@@ -124,5 +124,79 @@ describe('visible compression audit transport', () => {
     expect(body.messages[0]).toEqual(messages[0]);
     expect(body.messages).toContainEqual({ role: 'system', content: RESUMMARY_THINKING_CHECKLIST });
     expect(messages).toHaveLength(4);
+  });
+});
+
+describe('buildRequestBody:附加参数', () => {
+  const msgs = [{ role: 'user' as const, content: 'hi' }];
+  const build = (over: Partial<ApiChannel> = {}) =>
+    buildRequestBody({ ...channel, ...over }, msgs, 'https://api.example.com/v1', false);
+
+  it('只填请求标头也切 custom,Authorization 与自定义头一起注入', () => {
+    const body = build({ extraHeaders: 'x-opencode-client: cli\nx-opencode-session: abc' });
+    expect(body.chat_completion_source).toBe('custom');
+    expect(body.proxy_password).toBeUndefined();
+    expect(JSON.parse(body.custom_include_headers as string)).toEqual({
+      Authorization: 'Bearer k',
+      'x-opencode-client': 'cli',
+      'x-opencode-session': 'abc',
+    });
+    // 没填主体参数就不发 custom_include_body
+    expect(body.custom_include_body).toBeUndefined();
+  });
+
+  it('自定义 Authorization 覆盖默认值(不分大小写)', () => {
+    const body = build({ extraHeaders: 'authorization: Bearer other' });
+    expect(JSON.parse(body.custom_include_headers as string)).toEqual({ authorization: 'Bearer other' });
+  });
+
+  it('包括主体参数并进 custom_include_body', () => {
+    const body = build({ extraBody: 'top_k: 20\nrepetition_penalty: 1.1' });
+    expect(body.chat_completion_source).toBe('custom');
+    expect(JSON.parse(body.custom_include_body as string)).toEqual({ top_k: 20, repetition_penalty: 1.1 });
+  });
+
+  it('附加主体参数与思考强度同时存在', () => {
+    const body = build({ extraBody: 'top_k: 20', reasoningEffort: 'high' });
+    expect(JSON.parse(body.custom_include_body as string)).toEqual({ top_k: 20, reasoning_effort: 'high' });
+  });
+
+  it('排除参数从 includeBody 与外层各删一次,并生成 custom_exclude_body', () => {
+    const body = build({
+      extraBody: 'top_k: 20\nrepetition_penalty: 1.1',
+      excludeParams: ['top_k', 'temperature'],
+    });
+    expect(JSON.parse(body.custom_include_body as string)).toEqual({ repetition_penalty: 1.1 });
+    expect(body.temperature).toBeUndefined();
+    expect(JSON.parse(body.custom_exclude_body as string)).toEqual(['top_k', 'temperature']);
+  });
+
+  it('三项都为空时仍是原来的 openai 源,逐字节不变', () => {
+    const body = build({ extraHeaders: '  ', extraBody: '', excludeParams: [] });
+    expect(body).toEqual({
+      chat_completion_source: 'openai',
+      reverse_proxy: 'https://api.example.com/v1',
+      proxy_password: 'k',
+      model: 'm',
+      messages: msgs,
+      temperature: 1,
+      max_tokens: 1024,
+      stream: false,
+      tool_choice: 'none',
+      presence_penalty: 0,
+      frequency_penalty: 0,
+    });
+  });
+
+  it('YAML 写错时抛 config 错误,标明渠道与哪一项', () => {
+    try {
+      build({ extraHeaders: 'x-test: [unclosed' });
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(ApiError);
+      expect((error as ApiError).kind).toBe('config');
+      expect((error as ApiError).title).toContain('包含请求标头');
+      expect((error as ApiError).title).toContain('测试渠道');
+    }
   });
 });

@@ -10,15 +10,19 @@ import {
   truncatedReply, type ReplyMeta, type TimeoutInfo,
 } from './errors';
 import { normalizeApiUrl as normalizeUrl } from './url';
+import {
+  ChannelExtrasError, EXTRA_FIELD_LABEL, mergeHeaderRecords, parseChannelExtras, parseExtraHeaders, type ParsedChannelExtras,
+} from './channelExtras';
 
 export { ApiError } from './errors';
 
 /**
  * 通过 SillyTavern 的服务端代理调用任意 OpenAI 兼容端点。
  *
- * 关键:以 chat_completion_source='openai' + reverse_proxy(base url)+ proxy_password(key)
- * 走 /api/backends/chat-completions/generate。请求由 ST 服务端转发,
- * 因此没有浏览器 CORS 问题,也无需把密钥存进 ST 的 secrets。
+ * 关键:未配附加参数时以 chat_completion_source='openai' + reverse_proxy(base url)+ proxy_password(key);
+ * 配了思考强度/附加请求头/附加主体参数时改走 chat_completion_source='custom' + custom_url,
+ * 密钥与附加请求头经 custom_include_headers 注入。两条路都走 /api/backends/chat-completions/generate,
+ * 请求由 ST 服务端转发,因此没有浏览器 CORS 问题,也无需把密钥存进 ST 的 secrets。
  */
 
 export const GENERATE_URL = '/api/backends/chat-completions/generate';
@@ -135,16 +139,17 @@ export async function requestCompletion(
 /**
  * 构造发给 ST 代理的请求体(纯函数,便于测两条分支的产物)。
  *
- * 两条分支,按渠道有没有设思考强度二选一:
+ * 两条分支,按渠道有没有「需要透传的附加参数」二选一:
  *
- * ① 未设(reasoningEffort 为空 = auto):走 `chat_completion_source: 'openai'`,
+ * ① 没设思考强度、也没有附加请求头/主体参数:走 `chat_completion_source: 'openai'`,
  *    与加本功能之前**逐字节一致**——存量用户零变化。
  *
- * ② 已设:走 `'custom'`。因为 ST 代理对 openai 源的 reasoning_effort 卡**模型名白名单**
- *    (src/constants.js 的 OPENAI_REASONING_EFFORT_MODELS,精确匹配 o1/o3/gpt-5 那批),
- *    模型名对不上就静默丢弃、还照样返回 200(实测确认),用户设了却无效且看不出来。
- *    custom 源的 custom_include_body 由服务端 mergeObjectWithYaml 直接并进上游请求体,
- *    不过任何白名单,任意字段/嵌套对象都能透传。
+ * ② 设了思考强度,或填了附加请求头/主体参数:走 `'custom'`。因为 ST 代理对 openai 源的
+ *    reasoning_effort 卡**模型名白名单**(src/constants.js 的 OPENAI_REASONING_EFFORT_MODELS,
+ *    精确匹配 o1/o3/gpt-5 那批),模型名对不上就静默丢弃、还照样返回 200(实测确认),
+ *    用户设了却无效且看不出来。custom 源的 custom_include_body / custom_include_headers
+ *    由服务端 mergeObjectWithYaml 直接并进上游请求,不过任何白名单,任意字段/嵌套对象都能透传。
+ *    套餐类端点要求自定义请求头(如 x-opencode-session / x-opencode-client)时也走这条。
  *
  * 两条路都仍然走 ST 服务端转发(同一个 /generate 端点),没有浏览器直连,
  * 因此 CORS、密钥不落浏览器、SSE 转发等性质完全不变。
@@ -152,7 +157,7 @@ export async function requestCompletion(
  * custom 源的两个坑(都已规避):
  * - 它**不读 proxy_password**,只读 ST 自己存的 Custom 密钥,所以 key 必须靠
  *   custom_include_headers 注入 Authorization(服务端 `...headers` 排在默认
- *   Authorization 之后,覆盖成立);
+ *   Authorization 之后,覆盖成立;用户自定义的同名头也排在后面,可覆盖);
  * - custom_include_* 是 YAML 字符串且**解析失败会静默忽略**(util.js 的 catch 是空的)。
  *   key 里带 `:` `#` `{` 或以 `*` 开头都会让 YAML 解析炸 → header 没注入 →
  *   退回用 ST 的 Custom 密钥,可能把用户另一个服务商的 key 发到本端点。
@@ -168,6 +173,23 @@ export async function requestCompletion(
  *
  * (与柏宝绘 src/api/client.ts 的同名函数同源,行为保持一致。)
  */
+/** 附加参数写错时转成 config 类 ApiError:测试渠道与正式请求都能直接看到哪一项、错在哪。 */
+function channelExtrasOf(channel: ApiChannel): ParsedChannelExtras {
+  try {
+    return parseChannelExtras(channel);
+  } catch (error) {
+    if (error instanceof ChannelExtrasError) {
+      throw apiFailure(
+        'config',
+        `「${channel.name || '未命名渠道'}」的${EXTRA_FIELD_LABEL[error.field]}格式有误`,
+        '请检查渠道弹窗「附加参数」里的 YAML；留空表示不附加。',
+        { detail: error.message },
+      );
+    }
+    throw error;
+  }
+}
+
 export function buildRequestBody(
   channel: ApiChannel,
   messages: ChatMsg[],
@@ -175,6 +197,10 @@ export function buildRequestBody(
   stream: boolean,
 ): Record<string, unknown> {
   const effort = channel.reasoningEffort?.trim() ?? '';
+  const extras = channelExtrasOf(channel);
+  // 排除参数:顶层字段直接删;custom 源另外交给 custom_exclude_body 再删一次,
+  // 这样「附加主体参数」里带进来的同名键也能被排除掉。
+  const excluded = new Set((channel.excludeParams ?? []).map(p => p.trim()).filter(Boolean));
   const common = {
     model: channel.model,
     messages,
@@ -189,14 +215,25 @@ export function buildRequestBody(
     frequency_penalty: 0,
   };
 
-  const body: Record<string, unknown> = effort
-    ? {
-        chat_completion_source: 'custom',
-        custom_url: reverseProxy,
-        custom_include_headers: JSON.stringify({ Authorization: `Bearer ${channel.key || ''}` }),
-        custom_include_body: JSON.stringify({ reasoning_effort: effort }),
-        ...common,
-      }
+  // 有自定义头/主体参数时也必须走 custom:openai 源带不了这些字段。
+  const custom = !!effort || !!extras.headers || !!extras.body;
+  const body: Record<string, unknown> = custom
+    ? (() => {
+        // 默认 Authorization 在前、用户的自定义头在后:同名(不分大小写)时用户填的覆盖默认值。
+        const headers = mergeHeaderRecords({ Authorization: `Bearer ${channel.key || ''}` }, extras.headers);
+        const includeBody: Record<string, unknown> = { ...(extras.body ?? {}) };
+        if (effort) includeBody.reasoning_effort = effort;
+        for (const key of excluded) delete includeBody[key];
+        return {
+          chat_completion_source: 'custom',
+          custom_url: reverseProxy,
+          custom_include_headers: JSON.stringify(headers),
+          ...(Object.keys(includeBody).length ? { custom_include_body: JSON.stringify(includeBody) } : {}),
+          // 老版本酒馆不认这个字段也无妨:上面的循环已把顶层字段删过一遍。
+          ...(excluded.size ? { custom_exclude_body: JSON.stringify([...excluded]) } : {}),
+          ...common,
+        };
+      })()
     : {
         chat_completion_source: 'openai',
         reverse_proxy: reverseProxy,
@@ -207,10 +244,7 @@ export function buildRequestBody(
   // 排除参数:把用户指定的字段从 body 删掉,规避不接受这些参数的兼容端点报错。
   // 注:固定路由字段(chat_completion_source/reverse_proxy 等)不应被删,但全凭用户填写,
   // 这里只做忠实剔除——文案会提示填采样参数名(temperature/max_tokens/...)。
-  for (const p of channel.excludeParams ?? []) {
-    const key = p.trim();
-    if (key) delete body[key];
-  }
+  for (const key of excluded) delete body[key];
   return body;
 }
 
@@ -692,21 +726,42 @@ const STATUS_URL = '/api/backends/chat-completions/status';
 
 /**
  * 拉取渠道可用的模型列表(走 ST 的 /status 代理,标准 /v1/models)。
- * 只需 url + key,不需要先填 model。
+ * 只需 url + key(+ 附加请求头),不需要先填 model。
+ * 配了附加请求头时同样改走 custom 源:酒馆的 status 端点也认 custom_url / custom_include_headers。
  */
 export async function fetchModels(
-  channel: Pick<ApiChannel, 'url' | 'key'> & Partial<Pick<ApiChannel, 'timeoutSec'>>,
+  channel: Pick<ApiChannel, 'url' | 'key' | 'extraHeaders'> & Partial<Pick<ApiChannel, 'timeoutSec'>> & { name?: string },
   opts: Pick<RequestOptions, 'signal'> = {},
 ): Promise<string[]> {
   const ctx = getContext();
   if (!ctx) throw apiFailure('config', '酒馆上下文还没准备好', '请等页面加载完成后重试。');
   if (!channel.url) throw apiFailure('config', '请先填写 API 地址');
 
-  const body = {
-    chat_completion_source: 'openai',
-    reverse_proxy: normalizeUrl(channel.url),
-    proxy_password: channel.key || '',
-  };
+  let extraHeaders: Record<string, string> | null = null;
+  try {
+    extraHeaders = parseExtraHeaders(channel.extraHeaders);
+  } catch (error) {
+    if (error instanceof ChannelExtrasError) {
+      throw apiFailure(
+        'config',
+        `「${channel.name || '未命名渠道'}」的${EXTRA_FIELD_LABEL[error.field]}格式有误`,
+        '请检查渠道弹窗「附加参数」里的 YAML；留空表示不附加。',
+        { detail: error.message },
+      );
+    }
+    throw error;
+  }
+  const body = extraHeaders
+    ? {
+        chat_completion_source: 'custom',
+        custom_url: normalizeUrl(channel.url),
+        custom_include_headers: JSON.stringify(mergeHeaderRecords({ Authorization: `Bearer ${channel.key || ''}` }, extraHeaders)),
+      }
+    : {
+        chat_completion_source: 'openai',
+        reverse_proxy: normalizeUrl(channel.url),
+        proxy_password: channel.key || '',
+      };
 
   const timeoutSec = validTimeoutSec(channel.timeoutSec);
   return withTimeout(timeoutSec, opts.signal, '拉取模型', async ({ signal }) => {

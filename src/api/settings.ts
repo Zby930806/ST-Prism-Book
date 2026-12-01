@@ -53,6 +53,18 @@ export interface ApiChannel {
    * 跨插件:与柏宝绘/柏宝砚共享同一份渠道(baibai_api_channels),三家字段名一致。
    */
   reasoningEffort: string;
+  /**
+   * 附加请求头(YAML 文本,如 `x-opencode-client: cli`)。
+   *
+   * 非空时整条请求改走 custom 源(与设置思考强度时同一条路),经 custom_include_headers
+   * 合并进上游请求头;同一个对象里已经带了 Authorization(渠道密钥),这里可以覆盖它。
+   * 用于套餐/中转要求自定义标头的接口。空串 = 不附加,行为与加字段前完全一致。
+   *
+   * 可选:老渠道没有这个键,按空串处理;其它柏宝插件读到时也不会因为缺字段而报错。
+   */
+  extraHeaders?: string;
+  /** 附加请求体参数(YAML 文本,如 `top_k: 20`);非空时经 custom_include_body 合并进上游请求体。空串 = 不附加。 */
+  extraBody?: string;
 }
 
 export type TaskType = 'summary' | 'resummary';
@@ -909,7 +921,15 @@ function normalizeChannel(c: Partial<ApiChannel>): ApiChannel {
       : [],
     // 后加字段:老渠道无此键 → 空串(auto,不发参数),行为与加字段前完全一致
     reasoningEffort: typeof c.reasoningEffort === 'string' ? c.reasoningEffort.trim() : '',
+    // 附加参数是 YAML 文本,不能 trim(缩进有意义);只统一换行符,编辑框与存档保持一致
+    extraHeaders: normalizeYamlText(c.extraHeaders),
+    extraBody: normalizeYamlText(c.extraBody),
   };
+}
+
+/** 附加参数的存档清洗:非字符串按空串,CRLF 统一成 LF(缩进和空行原样保留)。 */
+function normalizeYamlText(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\r\n/g, '\n') : '';
 }
 
 // import 阶段 ST 往往尚未就绪,先以默认值建 reactive;真实值由 hydrateSettings 灌入。
@@ -1332,6 +1352,8 @@ export function newChannel(): ApiChannel {
     prefill: false,
     excludeParams: [],
     reasoningEffort: '',
+    extraHeaders: '',
+    extraBody: '',
   };
 }
 

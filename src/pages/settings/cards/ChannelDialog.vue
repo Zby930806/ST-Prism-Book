@@ -9,6 +9,9 @@ import Icon from '@/components/Icon.vue';
 import IconButton from '@/components/IconButton.vue';
 import ModalShell from '@/components/ModalShell.vue';
 import { fetchModels, testChannel } from '@/api/client';
+import {
+  ChannelExtrasError, EXTRA_FIELD_LABEL, formatExcludeParams, parseChannelExtras, parseExcludeParams,
+} from '@/api/channelExtras';
 import { describeFailure } from '@/api/errors';
 import {
   API_KEY_STORAGE_NOTE, apiSettings, newChannel, normalizeChannelMaxTokens, normalizeChannelTemperature, normalizeChannelTimeoutSec, type ApiChannel,
@@ -43,23 +46,45 @@ function cloneChannel(ch: ApiChannel): ApiChannel {
 // 密钥默认隐藏;每次打开/关闭弹窗都复位,避免密钥意外保持明文
 const showKey = ref(false);
 
-// 排除参数:内部存 string[],编辑时用逗号分隔的单行文本承载,读/写两向转换。
-const excludeParamsText = computed<string>({
-  get: () => editingChannel.value?.excludeParams.join(', ') ?? '',
-  set: v => {
-    const ch = editingChannel.value;
-    if (!ch) return;
-    ch.excludeParams = v
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean);
-  },
-});
+// 附加参数:
+// - 排除项仍按 string[] 存档(与旧版/其它柏宝插件兼容),编辑框用 YAML 数组文本承载;
+// - 请求头与主体参数直接存 YAML 文本,发送时才解析(见 api/channelExtras)。
+const excludeText = ref('');
+const extrasOpen = ref(false);
+// 校验错误就地显示,不打断填写;点「完成」时仍会再校验一次并拦住非法内容。
+const formError = ref('');
+
+function extrasErrorText(error: unknown): string {
+  if (error instanceof ChannelExtrasError) return `「${EXTRA_FIELD_LABEL[error.field]}」格式有误：${error.message}`;
+  return error instanceof Error ? `附加参数格式有误：${error.message}` : '附加参数格式有误。';
+}
+
+/** 把编辑框内容写回草稿(排除项要解析);返回空串表示通过。 */
+function applyDraftMeta(ch: ApiChannel): string {
+  try {
+    ch.excludeParams = parseExcludeParams(excludeText.value);
+  } catch (error) {
+    return extrasErrorText(error);
+  }
+  try {
+    parseChannelExtras(ch);
+  } catch (error) {
+    return extrasErrorText(error);
+  }
+  return '';
+}
+
+function onExtrasToggle(event: Event) {
+  extrasOpen.value = (event.target as HTMLDetailsElement).open;
+}
 
 function openNew() {
   showKey.value = false;
   editingId.value = null; // null = 新建,完成时 push
   editingChannel.value = newChannel(); // 草稿,尚未进 apiSettings
+  excludeText.value = '';
+  extrasOpen.value = false;
+  formError.value = '';
 }
 function openExisting(id: string) {
   const src = apiSettings.channels.find(c => c.id === id);
@@ -67,17 +92,28 @@ function openExisting(id: string) {
   showKey.value = false;
   editingId.value = id;
   editingChannel.value = cloneChannel(src); // 编辑草稿副本,不动真身
+  excludeText.value = formatExcludeParams(src.excludeParams);
+  // 已经配过附加参数的直接展开,免得用户以为丢失
+  extrasOpen.value = !!(src.extraHeaders?.trim() || src.extraBody?.trim() || src.excludeParams.length);
+  formError.value = '';
 }
 /** 取消(× / 点遮罩):丢弃草稿,不写回 apiSettings(无论新建还是编辑,改动都作废)。 */
 function closeChannel() {
   showKey.value = false;
   editingId.value = null;
   editingChannel.value = null;
+  formError.value = '';
 }
-/** 完成:把草稿写回 apiSettings —— 新建则 push,编辑则按 id 覆盖。此时才触发存盘。 */
+/** 完成:校验并把草稿写回 apiSettings —— 新建则 push,编辑则按 id 覆盖。此时才触发存盘。 */
 function confirmChannel() {
   const draft = editingChannel.value;
   if (draft) {
+    const issue = applyDraftMeta(draft);
+    if (issue) {
+      formError.value = issue;
+      extrasOpen.value = true;
+      return;
+    }
     // 数字框清空时 v-model.number 留下空串:温度回到 1.0(并限在 0–2)、最大输出回到 65535、超时回到 180 秒,
     // 与载入设置时的规整相同,免得把空串发给服务商。
     draft.temperature = normalizeChannelTemperature(draft.temperature);
@@ -119,6 +155,14 @@ function removeChannel(id: string) {
 
 const testing = ref<Record<string, Notice>>({});
 async function doTest(ch: ApiChannel) {
+  // 先落编辑框里的附加参数:测试用的必须是眼前这份配置,而不是上次「完成」时的
+  const issue = applyDraftMeta(ch);
+  if (issue) {
+    testing.value[ch.id] = { tone: 'error', text: issue };
+    formError.value = issue;
+    extrasOpen.value = true;
+    return;
+  }
   testing.value[ch.id] = { tone: 'busy', text: '正在测试…' };
   const r = await testChannel(ch);
   testing.value[ch.id] = { tone: !r.ok ? 'error' : r.warning ? 'warn' : 'ok', text: r.message, detail: r.detail };
@@ -232,16 +276,52 @@ defineExpose({ openNew, openExisting });
         <input v-model="editingChannel.prefill" type="checkbox" role="switch" class="bbs-checkbox bbs-switch" />
       </label>
       <span class="bbs-field-hint">两项默认关闭。流式传输：接口支持时可启用，出错时便于查看服务商返回的原始信息。发送预填充：接口支持时（如 Claude）可启用，摘要格式更稳定；报错提及 prefill 时关闭。</span>
-      <label class="bbs-modal-field">
-        <span class="bbs-modal-label">排除参数</span>
-        <input
-          v-model="excludeParamsText"
-          class="bbs-input"
-          type="text"
-          placeholder="用逗号分隔，如 temperature, max_tokens"
-        />
-        <span class="bbs-field-hint">发送请求前从中删除这些参数，用于不接受某些参数的接口。留空则不删除。</span>
-      </label>
+      <!-- 附加参数:折叠起来,不常用就不占版面;已配置的渠道打开时自动展开(见 openExisting)。
+           三项都是 YAML 文本,发送时才解析;写错会在弹窗内直接提示,不会静默丢弃。 -->
+      <details class="bbs-channel-extras" :open="extrasOpen" @toggle="onExtrasToggle">
+        <summary>附加参数</summary>
+        <label class="bbs-modal-field">
+          <span class="bbs-modal-label">包括主体参数</span>
+          <textarea
+            v-model="editingChannel.extraBody"
+            class="bbs-input bbs-yaml"
+            rows="3"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="YAML 对象，如：&#10;top_k: 20&#10;repetition_penalty: 1.1"
+            @input="formError = ''"
+          ></textarea>
+          <span class="bbs-field-hint">合并进发给服务商的请求体，任意字段/嵌套结构都可透传；留空不附加。</span>
+        </label>
+        <label class="bbs-modal-field">
+          <span class="bbs-modal-label">排除主体参数</span>
+          <textarea
+            v-model="excludeText"
+            class="bbs-input bbs-yaml"
+            rows="3"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="YAML 数组，如：&#10;- frequency_penalty&#10;- presence_penalty"
+            @input="formError = ''"
+          ></textarea>
+          <span class="bbs-field-hint">发送前从请求体删除这些参数；也可直接写逗号分隔的参数名。留空不删除。</span>
+        </label>
+        <label class="bbs-modal-field">
+          <span class="bbs-modal-label">包含请求标头</span>
+          <textarea
+            v-model="editingChannel.extraHeaders"
+            class="bbs-input bbs-yaml"
+            rows="3"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="YAML 对象，如：&#10;x-opencode-session: 你的会话 ID&#10;x-opencode-client: cli"
+            @input="formError = ''"
+          ></textarea>
+          <span class="bbs-field-hint">追加到上游请求头，可覆盖默认的 Authorization；留空不附加。</span>
+        </label>
+        <p class="bbs-field-hint">填写任意一项后，该渠道改走酒馆的 custom 代理（与设置「思考强度」时相同），请求头与请求体由酒馆服务端合并后转发。拉取模型列表同样会带上请求标头。</p>
+        <p v-if="formError" class="bbs-callout bbs-channel-form-error" role="alert">{{ formError }}</p>
+      </details>
       <div v-if="testing[editingChannel.id]" class="bbs-callout bbs-channel-test" :class="TONE_CLASS[testing[editingChannel.id].tone]" role="status">
         <p>{{ testing[editingChannel.id].text }}</p>
         <details v-if="testing[editingChannel.id].detail"><summary>技术细节</summary><p>{{ testing[editingChannel.id].detail }}</p></details>
@@ -304,6 +384,31 @@ defineExpose({ openNew, openExisting });
   margin: 4px 0 0;
   font-size: 12.5px;
   overflow-wrap: anywhere;
+}
+/* 附加参数折叠区:浅框 + 等宽文本域,和弹窗其它字段区分开 */
+.bbs-channel-extras {
+  border: 1px solid var(--bbs-line);
+  border-radius: var(--bbs-radius);
+  background: var(--bbs-surface-2);
+  padding: 0 12px;
+}
+.bbs-channel-extras > summary {
+  padding: 10px 0;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--bbs-ink-soft);
+}
+.bbs-channel-extras[open] {
+  padding-bottom: 6px;
+}
+.bbs-yaml {
+  font-family: var(--bbs-font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.bbs-channel-form-error {
+  margin: 6px 0 8px;
 }
 @media (max-width: 640px) {
   /* 渠道弹窗底部:测试按钮窄屏只显短版「测试」,PC 显完整「测试渠道」 */

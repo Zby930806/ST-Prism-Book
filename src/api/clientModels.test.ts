@@ -49,6 +49,22 @@ describe('fetchModels：ST status 代理契约', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('带请求标头时模型列表也走 custom 源,并带上自定义头', async () => {
+    fetchMock.mockResolvedValue(Response.json({ data: ['model-a'] }));
+    await fetchModels({ ...channel, name: 'opencode', extraHeaders: 'x-opencode-client: cli' });
+    expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string)).toEqual({
+      chat_completion_source: 'custom',
+      custom_url: 'https://notes.example/v1',
+      custom_include_headers: JSON.stringify({ Authorization: 'Bearer notes-only-key', 'x-opencode-client': 'cli' }),
+    });
+  });
+
+  it('请求标头 YAML 写错时直接报 config 错误,不发请求', async () => {
+    await expect(fetchModels({ ...channel, name: 'opencode', extraHeaders: 'x-test: [unclosed' }))
+      .rejects.toMatchObject({ name: 'ApiError', kind: 'config' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['  https://notes.example///  ', 'https://notes.example/v1'],
     ['https://notes.example/v1/', 'https://notes.example/v1'],
