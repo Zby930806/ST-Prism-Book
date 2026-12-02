@@ -29,6 +29,16 @@ function emitGeneration(type: string | undefined = 'normal', dryRun = false) {
   emit('CHARACTER_MESSAGE_RENDERED', tavern.ctx.chat.length - 1, type);
   emit('GENERATION_ENDED');
 }
+/** 流式输出的一次生成：回复写进聊天后，酒馆先发「生成结束」，再发「回复已渲染」。stop：写到一半点停止。 */
+function emitStreamGeneration(options: { type?: string; dryRun?: boolean; stop?: boolean; text?: string } = {}) {
+  const { emit } = tavern.ctx.eventSource as unknown as { emit: (name: string, ...args: unknown[]) => void };
+  const type = options.type ?? 'normal';
+  emit('GENERATION_STARTED', type, {}, options.dryRun === true);
+  if (!options.dryRun && type !== 'quiet' && type !== 'impersonate') addTurn(options.text);
+  emit('GENERATION_ENDED');
+  if (options.stop) emit('GENERATION_STOPPED');
+  emit('CHARACTER_MESSAGE_RENDERED', tavern.ctx.chat.length - 1, type);
+}
 
 beforeEach(() => {
   tavern = makeTavern({ books: { [BOOK]: book(), '全局书': { entries: { 1: { uid: 1, comment: '港口规矩', key: ['雾港'], content: '参考。' } } } } });
@@ -171,6 +181,61 @@ describe('自动建议', () => {
     worldbookSettings.auto.enabled = true;
     bindWorldbookLifecycle();
     emitGeneration(type);
+    await new Promise(r => setTimeout(r, 900));
+    expect(completion).not.toHaveBeenCalled();
+  });
+
+  it('流式输出（先发生成结束、后发回复已渲染）时同样在正文生成结束后运行一次', async () => {
+    worldbookSettings.auto.enabled = true;
+    bindWorldbookLifecycle();
+    emitStreamGeneration();
+    await vi.waitFor(() => expect(completion).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    await vi.waitFor(() => expect(worldbookState.batches).toHaveLength(1));
+    expect(worldbookState.batches[0].auto).toBe(true);
+    // 同一次生成之后重复到来的事件不再触发
+    const { emit } = tavern.ctx.eventSource as unknown as { emit: (name: string, ...args: unknown[]) => void };
+    emit('GENERATION_ENDED'); emit('CHARACTER_MESSAGE_RENDERED', tavern.ctx.chat.length - 1, 'normal');
+    await new Promise(r => setTimeout(r, 900));
+    expect(completion).toHaveBeenCalledTimes(1);
+  });
+
+  it('流式输出时点停止，酒馆之后仍渲染半截回复，不触发', async () => {
+    worldbookSettings.auto.enabled = true;
+    bindWorldbookLifecycle();
+    addTurn();
+    emitStreamGeneration({ stop: true, text: '写到一半被停下' });
+    await new Promise(r => setTimeout(r, 900));
+    expect(completion).not.toHaveBeenCalled();
+  });
+
+  it('流式输出时静默生成、代写、试算不触发；请求失败的生成之后重绘楼层也不触发', async () => {
+    worldbookSettings.auto.enabled = true;
+    bindWorldbookLifecycle();
+    addTurn();
+    emitStreamGeneration({ type: 'quiet' });
+    emitStreamGeneration({ type: 'impersonate' });
+    emitStreamGeneration({ dryRun: true });
+    await new Promise(r => setTimeout(r, 900));
+    expect(completion).not.toHaveBeenCalled();
+    const { emit } = tavern.ctx.eventSource as unknown as { emit: (name: string, ...args: unknown[]) => void };
+    emit('GENERATION_STARTED', 'normal', {}, false);
+    emit('GENERATION_ENDED');
+    emit('CHARACTER_MESSAGE_RENDERED', 1);
+    emit('CHARACTER_MESSAGE_RENDERED', tavern.ctx.chat.length - 1);
+    await new Promise(r => setTimeout(r, 900));
+    expect(completion).not.toHaveBeenCalled();
+  });
+
+  it('生成没有收尾就换了聊天：换到的聊天里的渲染事件不触发', async () => {
+    worldbookSettings.auto.enabled = true;
+    bindWorldbookLifecycle();
+    const { emit } = tavern.ctx.eventSource as unknown as { emit: (name: string, ...args: unknown[]) => void };
+    emit('GENERATION_STARTED', 'normal', {}, false);
+    emit('GENERATION_ENDED'); // 请求失败，没有回复
+    tavern.switchChat('chat-b', [message('另一个聊天。', { is_user: true }), message('回复一。'), message('继续。', { is_user: true }), message('回复二。')]);
+    tavern.ctx.chatMetadata.world_info = BOOK;
+    emit('CHAT_CHANGED');
+    emit('CHARACTER_MESSAGE_RENDERED', 3);
     await new Promise(r => setTimeout(r, 900));
     expect(completion).not.toHaveBeenCalled();
   });

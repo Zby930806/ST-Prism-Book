@@ -30,8 +30,9 @@ const handlers = new Map<string, Set<(...args: any[]) => void>>();
 const eventNames = ['USER_MESSAGE_RENDERED', 'GENERATION_STARTED', 'GENERATION_ENDED', 'GENERATION_STOPPED', 'CHARACTER_MESSAGE_RENDERED',
   'MESSAGE_SWIPED', 'MESSAGE_EDITED', 'MESSAGE_DELETED', 'CHAT_CHANGED'];
 const emit = (name: string, ...args: unknown[]) => handlers.get(name)?.forEach(fn => fn(...args));
+let chatId = 'reply-end-test';
 const ctx = {
-  chat: [] as STMessage[], name1: '林舟', name2: '角色', getCurrentChatId: () => 'reply-end-test', chatMetadata: {},
+  chat: [] as STMessage[], name1: '林舟', name2: '角色', getCurrentChatId: () => chatId, chatMetadata: {},
   saveChat: vi.fn().mockResolvedValue(undefined), saveMetadataDebounced: vi.fn(),
   eventTypes: Object.fromEntries(eventNames.map(name => [name, name])),
   eventSource: {
@@ -60,6 +61,21 @@ async function generate(type: string, change: () => void, options: { stop?: bool
   if (options.settle !== false) await settle();
 }
 const leafOf = (floor: number) => chat[floor].extra?.bbs_leaf as { id: string; text: string } | undefined;
+/** 照酒馆的事件发射器:逐个调用监听器,每个都等它结束。 */
+const emitAwaited = async (name: string, ...args: unknown[]) => { for (const fn of [...(handlers.get(name) ?? [])]) await fn(...args); };
+/**
+ * 流式输出的一次生成。收尾照酒馆的 onFinishStreaming:先收起停止按钮(发「生成结束」,不等监听器),再发「回复已收到」「回复已渲染」。
+ * stop:写到一半点停止,当时发「生成结束」「生成已停止」,之后酒馆仍把半截回复渲染出来。
+ */
+async function generateStream(type: string, change: () => void, options: { stop?: boolean; settle?: boolean } = {}) {
+  await emitAwaited('GENERATION_STARTED', type, {}, false);
+  change();
+  void emitAwaited('GENERATION_ENDED', chat.length);
+  if (options.stop) void emitAwaited('GENERATION_STOPPED');
+  await emitAwaited('MESSAGE_RECEIVED', chat.length - 1, type);
+  await emitAwaited('CHARACTER_MESSAGE_RENDERED', chat.length - 1, type);
+  if (options.settle !== false) await settle();
+}
 
 beforeAll(() => {
   vi.spyOn(context, 'getContext').mockImplementation(() => ctx);
@@ -77,7 +93,8 @@ beforeEach(() => {
   Object.assign(settings.apiSettings.prompts, { summary: '', resummary: '', resummary2: '' });
   settings.apiSettings.vector.enabled = false;
   chat = [user('出发吧。')];
-  Object.assign(ctx, { chat, chatMetadata: {} });
+  chatId = 'reply-end-test';
+  Object.assign(ctx, { chat, chatMetadata: {}, streamingProcessor: undefined });
   send.mockReset();
   recomputeDerived();
   Object.assign(engineState, { lastError: '', lastFailure: null });
@@ -182,6 +199,193 @@ describe('回复结束后立即摘要', () => {
     expect(settings.normalizeApiSettings({ keepRecent: 3 }).summarizeOnReplyEnd).toBe(false);
     expect(settings.normalizeApiSettings({ summarizeOnReplyEnd: 'true' }).summarizeOnReplyEnd).toBe(false);
     expect(settings.normalizeApiSettings({ summarizeOnReplyEnd: true }).summarizeOnReplyEnd).toBe(true);
+  });
+});
+
+describe('流式输出时的回复结束后立即摘要（酒馆先发生成结束、后发回复已渲染）', () => {
+  it('回复一结束就摘要这条回复，一次生成只请求一次', async () => {
+    send.mockResolvedValue(ok('林舟推门出发。'));
+    await generateStream('normal', () => chat.push(ai('林舟推开门，雨已经停了。')));
+    expect(send).toHaveBeenCalledTimes(1); expect(sent(0)).toContain('林舟推开门，雨已经停了。');
+    expect(leafOf(1)?.text).toBe('林舟推门出发。'); expect(engineState.lastError).toBe('');
+    chat.push(user('继续。')); emit('USER_MESSAGE_RENDERED'); await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockResolvedValue(ok('两人走到码头。'));
+    await generateStream('normal', () => chat.push(ai('两人走到码头，船已经靠岸。')));
+    expect(send).toHaveBeenCalledTimes(2); expect(sent(1)).toContain('船已经靠岸');
+    expect(leafOf(3)?.text).toBe('两人走到码头。');
+  });
+
+  it('关闭时（默认）流式下同样不在回复结束时摘要', async () => {
+    settings.apiSettings.summarizeOnReplyEnd = false;
+    send.mockResolvedValue(ok('林舟推门出发。'));
+    await generateStream('normal', () => chat.push(ai('林舟推开门，雨已经停了。')));
+    expect(send).not.toHaveBeenCalled(); expect(leafOf(1)).toBeUndefined();
+  });
+
+  it('「生成结束」的监听器被排在前面的监听器拖到「回复已渲染」之后才执行，同样只摘要一次', async () => {
+    const ended = handlers.get('GENERATION_ENDED')!;
+    const own = [...ended];
+    ended.clear();
+    ended.add(() => new Promise<void>(resolve => { setTimeout(resolve, 50); }));
+    own.forEach(fn => ended.add(fn));
+    try {
+      send.mockResolvedValue(ok('林舟推门出发。'));
+      await generateStream('normal', () => chat.push(ai('林舟推开门，雨已经停了。')));
+      expect(send).toHaveBeenCalledTimes(1); expect(leafOf(1)?.text).toBe('林舟推门出发。');
+    } finally {
+      ended.clear();
+      own.forEach(fn => ended.add(fn));
+    }
+  });
+
+  it('重新生成、翻页、续写各在结束时摘要一次', async () => {
+    send.mockResolvedValueOnce(ok('林舟推门出发。')).mockResolvedValueOnce(ok('林舟留在屋里。'))
+      .mockResolvedValueOnce(ok('林舟去了后院。')).mockResolvedValueOnce(ok('林舟去了后院，顺手关了门。'));
+    await generateStream('normal', () => chat.push(ai('林舟推开门，雨已经停了。')));
+    await generateStream('regenerate', () => chat.splice(1, 1, ai('林舟没有出门，留在屋里看雨。')));
+    expect(send).toHaveBeenCalledTimes(2); expect(sent(1)).toContain('林舟没有出门'); expect(leafOf(1)?.text).toBe('林舟留在屋里。');
+    await generateStream('swipe', () => {
+      chat[1].swipes = ['林舟没有出门，留在屋里看雨。', '林舟绕到后院去了。']; chat[1].swipe_id = 1; chat[1].mes = '林舟绕到后院去了。';
+    });
+    expect(send).toHaveBeenCalledTimes(3); expect(sent(2)).toContain('绕到后院'); expect(leafOf(1)?.text).toBe('林舟去了后院。');
+    const id = leafOf(1)!.id;
+    await generateStream('continue', () => { chat[1].mes += '她顺手把门带上。'; chat[1].swipes![1] = chat[1].mes; });
+    expect(send).toHaveBeenCalledTimes(4); expect(sent(3)).toContain('顺手把门带上');
+    expect(leafOf(1)).toMatchObject({ id, text: '林舟去了后院，顺手关了门。' }); expect(engineState.lastError).toBe('');
+  });
+
+  it('停止、静默生成、代写、试算都不触发', async () => {
+    send.mockResolvedValue(ok('不应写入'));
+    await generateStream('normal', () => chat.push(ai('写到一半被停下的回复。')), { stop: true });
+    await generateStream('quiet', () => {});
+    await generateStream('impersonate', () => {});
+    await emitAwaited('GENERATION_STARTED', 'normal', {}, true);
+    await settle();
+    expect(send).not.toHaveBeenCalled(); expect(leafOf(1)).toBeUndefined();
+  });
+
+  it('生成拦截器等待期间点停止：同一次生成的两次「生成结束」都不触发，之后重绘楼层也不触发', async () => {
+    send.mockResolvedValue(ok('林舟推门出发。'));
+    await generateStream('normal', () => chat.push(ai('林舟推开门，雨已经停了。')));
+    expect(send).toHaveBeenCalledTimes(1);
+    emit('GENERATION_STARTED', 'normal', {}, false);
+    chat.push(user('再走一段。'));
+    emit('GENERATION_ENDED', chat.length); emit('GENERATION_STOPPED'); // 点停止的那一刻
+    emit('GENERATION_ENDED', chat.length);                             // 拦截器放行后，生成走到发请求那一步失败
+    emit('CHARACTER_MESSAGE_RENDERED', 1);                             // 之后有脚本重绘旧楼层
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('请求失败的生成（只有生成结束、没有回复）之后，别处发来的渲染事件不触发；下一次生成照常', async () => {
+    send.mockResolvedValue(ok('林舟推门出发。'));
+    emit('GENERATION_STARTED', 'normal', {}, false);
+    emit('GENERATION_ENDED', chat.length);
+    chat.push({ name: '旁白', is_user: false, is_system: true, mes: '（旁白）', extra: { type: 'narrator' } });
+    emit('CHARACTER_MESSAGE_RENDERED', chat.length - 1, 'command');
+    emit('CHARACTER_MESSAGE_RENDERED', 0);
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    await generateStream('normal', () => chat.push(ai('林舟推开门，雨已经停了。')));
+    expect(send).toHaveBeenCalledTimes(1); expect(leafOf(2)?.text).toBe('林舟推门出发。');
+  });
+
+  it('流式回复中途出错留下的半截回复不触发', async () => {
+    send.mockResolvedValue(ok('不应写入'));
+    await emitAwaited('GENERATION_STARTED', 'normal', {}, false);
+    chat.push(ai('林舟推开门，雨'));
+    Object.assign(ctx, { streamingProcessor: { isStopped: true, isFinished: false } });
+    void emitAwaited('GENERATION_ENDED', chat.length);
+    void emitAwaited('MESSAGE_RECEIVED', chat.length - 1, 'normal');
+    void emitAwaited('CHARACTER_MESSAGE_RENDERED', chat.length - 1, 'normal');
+    await settle();
+    expect(send).not.toHaveBeenCalled(); expect(leafOf(1)).toBeUndefined();
+  });
+
+  it('流式回复中途出错、「生成结束」的监听器被拖到「回复已渲染」之后才执行：同样不触发；下一次写完的回复照常摘要', async () => {
+    const ended = handlers.get('GENERATION_ENDED')!;
+    const own = [...ended];
+    ended.clear();
+    ended.add(() => new Promise<void>(resolve => { setTimeout(resolve, 50); }));
+    own.forEach(fn => ended.add(fn));
+    try {
+      send.mockResolvedValue(ok('林舟推门出发。'));
+      await emitAwaited('GENERATION_STARTED', 'normal', {}, false);
+      chat.push(ai('林舟推开门，雨'));
+      const broken = { isStopped: true, isFinished: false };
+      Object.assign(ctx, { streamingProcessor: broken });
+      // 酒馆出错时三个事件连着发出、都不等监听器
+      void emitAwaited('GENERATION_ENDED', chat.length);
+      void emitAwaited('MESSAGE_RECEIVED', chat.length - 1, 'normal');
+      void emitAwaited('CHARACTER_MESSAGE_RENDERED', chat.length - 1, 'normal');
+      await settle();
+      expect(send).not.toHaveBeenCalled(); expect(leafOf(1)).toBeUndefined();
+      // 重新生成：出错的流式状态酒馆一直留到新的流式回复开始
+      await emitAwaited('GENERATION_STARTED', 'regenerate', {}, false);
+      chat.splice(1, 1, ai('林舟推开门，雨已经停了。'));
+      Object.assign(ctx, { streamingProcessor: { isStopped: false, isFinished: true } });
+      void emitAwaited('GENERATION_ENDED', chat.length);
+      await emitAwaited('MESSAGE_RECEIVED', chat.length - 1, 'regenerate');
+      await emitAwaited('CHARACTER_MESSAGE_RENDERED', chat.length - 1, 'regenerate');
+      await settle();
+      expect(send).toHaveBeenCalledTimes(1); expect(sent(0)).toContain('雨已经停了'); expect(leafOf(1)?.text).toBe('林舟推门出发。');
+    } finally {
+      ended.clear();
+      own.forEach(fn => ended.add(fn));
+    }
+  });
+
+  it('上一次流式回复出错后关掉流式：下一条非流式回复照常在结束时摘要（酒馆这时还留着出错的流式状态）', async () => {
+    send.mockResolvedValue(ok('林舟推门出发。'));
+    Object.assign(ctx, { streamingProcessor: { isStopped: true, isFinished: false } });
+    await generate('normal', () => chat.push(ai('林舟推开门，雨已经停了。')));
+    expect(send).toHaveBeenCalledTimes(1); expect(leafOf(1)?.text).toBe('林舟推门出发。');
+  });
+
+  it('非流式下一次生成发出两次「生成结束」也只摘要一次', async () => {
+    send.mockResolvedValue(ok('林舟推门出发。'));
+    emit('GENERATION_STARTED', 'normal', {}, false);
+    chat.push(ai('林舟推开门，雨已经停了。'));
+    emit('CHARACTER_MESSAGE_RENDERED', chat.length - 1, 'normal');
+    emit('GENERATION_ENDED', chat.length); emit('GENERATION_ENDED', chat.length);
+    emit('CHARACTER_MESSAGE_RENDERED', chat.length - 1, 'normal');
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('等上一次摘要期间换到了别的聊天（酒馆里消息数组还是同一个对象）：不在换到的聊天上请求摘要', async () => {
+    const first = deferred<string>();
+    send.mockReturnValueOnce(first.promise).mockResolvedValue(ok('不应请求'));
+    await generateStream('normal', () => chat.push(ai('林舟推开门，雨已经停了。')), { settle: false });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(send).toHaveBeenCalledTimes(1);
+    // 重新生成的回复结束时，上一条回复的摘要还在请求，先等它
+    await generateStream('regenerate', () => chat.splice(1, 1, ai('林舟没有出门，留在屋里看雨。')), { settle: false });
+    await vi.advanceTimersByTimeAsync(600);
+    // 这时换到另一个聊天：酒馆清空同一个数组、填进另一个聊天的楼层，聊天文件名和元数据对象换成新的
+    chatId = 'another-chat';
+    chat.splice(0, chat.length, user('另一个聊天。'), ai('另一个聊天里还没有摘要的回复。'));
+    Object.assign(ctx, { chatMetadata: {} });
+    emit('CHAT_CHANGED');
+    first.resolve(ok('林舟推门出发。'));
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(leafOf(1)).toBeUndefined();
+  });
+
+  it('生成没有收尾就换了聊天：换到的聊天里的渲染事件不触发', async () => {
+    send.mockResolvedValue(ok('不应请求'));
+    emit('GENERATION_STARTED', 'normal', {}, false);
+    emit('GENERATION_ENDED', chat.length); // 请求失败，没有回复
+    chatId = 'another-chat';
+    chat.splice(0, chat.length, user('另一个聊天。'), ai('另一个聊天里还没有摘要的回复。'));
+    Object.assign(ctx, { chatMetadata: {} });
+    emit('CHAT_CHANGED');
+    emit('CHARACTER_MESSAGE_RENDERED', 1);
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    expect(leafOf(1)).toBeUndefined();
   });
 });
 

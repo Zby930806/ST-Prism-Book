@@ -2,9 +2,11 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import OutlineDiscussion from './OutlineDiscussion.vue';
 import BbsSelect from '@/components/BbsSelect.vue';
+import CustomRequestFields from '@/components/CustomRequestFields.vue';
 import IconButton from '@/components/IconButton.vue';
 import ModalShell from '@/components/ModalShell.vue';
 import { getContext } from '@/st/context';
+import { customRequestIssue } from '@/api/customRequest';
 import type { ApiChannel } from '@/api/settings';
 import { engineActiveHere } from '@/api/settings';
 import type { OutlineContent, OutlineDraft, OutlinePace, OutlineSettings } from '@/outline/types';
@@ -347,7 +349,7 @@ function channelIssue(channel: ApiChannel): string {
   if (!Number.isFinite(channel.temperature) || channel.temperature < 0 || channel.temperature > 2) return '温度要在 0–2 之间。';
   if (!Number.isSafeInteger(channel.maxTokens) || channel.maxTokens < 256 || channel.maxTokens > 65535) return '最大输出要是 256–65535 之间的整数。';
   if (!Number.isSafeInteger(channel.timeoutSec) || channel.timeoutSec < 10 || channel.timeoutSec > 600) return '超时要是 10–600 之间的整数（秒）。';
-  return '';
+  return customRequestIssue(channel);
 }
 const configurationIssue = computed(() => {
   try { return channelIssue(resolveOutlineChannel()); }
@@ -630,6 +632,7 @@ async function startAutoGeneration(confirmed = false, fromEmpty = false) {
               </div>
               <p class="hint">最大输出默认 8000，思考型模型的思考过程也计入其中。规划经常被截断时调大；超过模型上限时服务商会报错，需按提示调小。</p>
               <label class="checkbox"><input v-model="apiDraft.stream" type="checkbox" class="bbs-switch" />流式输出</label>
+              <CustomRequestFields v-model:headers="apiDraft.customHeaders" v-model:body="apiDraft.customBody" :disabled="locked || protectedSettings" />
             </template>
             <button type="submit" class="bbs-btn bbs-btn-primary">保存</button>
           </fieldset>

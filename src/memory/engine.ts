@@ -6,6 +6,7 @@ import { apiSettings, engineActiveHere, getChannelForTask, normalizeBatchFullRec
 import type { TaskType } from '@/api/settings';
 import type { STMessage, WorldInfoEntry } from '@/st/context';
 import { getContext, getCheckWorldInfo, getEjsTemplate, mainApiModelName, setMessageText } from '@/st/context';
+import { ReplyEndTracker } from '@/st/replyEnd';
 import { toast } from '@/st/toast';
 import { addSummary, classifyNpcPresence, deriveAfterDelta, deriveMemory, finalizeDelta, fmtVarOpsInline, getLeaf, invalidateSummaryAncestors, itemChangesOf, leafValid, makeLeafId, pruneBrokenComps, relocateManualOps, syncItemLogFromMessage } from './apply';
 import { extractJsonObject } from './json';
@@ -3197,18 +3198,24 @@ export const RENDERED_RECOMPUTE_DELAY_MS = 100;
  * 立即摘要时这层的正文(清洗后)。之后续写或编辑改了正文,就按新内容重写这层摘要,
  * 结果与默认时机(发送下一条时才摘要)一致。只存在内存里:切聊天或刷新页面后失效。
  */
-let replyLeafSnapshot: { chat: STMessage[]; floor: number; leafId: string; text: string } | null = null;
+let replyLeafSnapshot: { chat: STMessage[]; chatId: string | undefined; floor: number; leafId: string; text: string } | null = null;
 
-function rememberReplyLeaf(chat: STMessage[], floor: number): void {
+/** 打开着的还是不是这个聊天。酒馆换聊天后消息数组仍是同一个对象(只是清空重填),要连聊天 id 一起比。 */
+function chatStillOpen(chat: STMessage[], chatId: string | undefined): boolean {
+  const now = getContext();
+  return now?.chat === chat && now.getCurrentChatId?.() === chatId;
+}
+
+function rememberReplyLeaf(chat: STMessage[], chatId: string | undefined, floor: number): void {
   const m = chat[floor];
   const leaf = getLeaf(m);
-  replyLeafSnapshot = m && leaf && leafValid(m) ? { chat, floor, leafId: leaf.id, text: cleanBody(m.mes) } : null;
+  replyLeafSnapshot = m && leaf && leafValid(m) ? { chat, chatId, floor, leafId: leaf.id, text: cleanBody(m.mes) } : null;
 }
 
 /** 立即摘要过的那层,正文之后被续写或编辑过、需要按新内容重写摘要(同步判断,不发请求)。 */
 function replyLeafNeedsRefresh(): boolean {
   const snap = replyLeafSnapshot;
-  if (!snap || !apiSettings.summarizeOnReplyEnd || getContext()?.chat !== snap.chat) return false;
+  if (!snap || !apiSettings.summarizeOnReplyEnd || !chatStillOpen(snap.chat, snap.chatId)) return false;
   const m = snap.chat[snap.floor];
   const leaf = getLeaf(m);
   return !!m && !!leaf && leaf.id === snap.leafId && leafValid(m) && cleanBody(m.mes) !== snap.text;
@@ -3225,24 +3232,24 @@ async function refreshEditedReplyLeaf(): Promise<void> {
   if (memory.summaries.some(s => s.childIds?.includes(leaf.id))) { replyLeafSnapshot = null; return; }
   await runSummary(snap.floor, { replaceLeaf: leaf, checkResummary: false, quietIfSourceChanged: true });
   await afterSummaryHideAndInject(snap.chat);
-  if (getContext()?.chat === snap.chat && getLeaf(snap.chat[snap.floor]) !== leaf) rememberReplyLeaf(snap.chat, snap.floor);
+  if (chatStillOpen(snap.chat, snap.chatId) && getLeaf(snap.chat[snap.floor]) !== leaf) rememberReplyLeaf(snap.chat, snap.chatId, snap.floor);
 }
 
-/** 回复生成结束:为刚写完的这条回复写摘要;续写结束时按续写后的正文重写。 */
-async function summarizeFinishedReply(chat: STMessage[]): Promise<void> {
+/** 回复生成结束:为刚写完的这条回复写摘要;续写结束时按续写后的正文重写。chatId 是回复结束时的聊天,等待期间换了聊天就不再继续。 */
+async function summarizeFinishedReply(chat: STMessage[], chatId: string | undefined): Promise<void> {
   if (!engineActiveHere() || !apiSettings.autoSummaryEnabled || !apiSettings.summarizeOnReplyEnd) return;
   // 上一次摘要还没结束(例如刚重抽,旧回复的摘要仍在请求)时先等它;旧回复已变,那次会放弃写入。
   for (let i = 0; busy && i < 5; i++) await (currentSummaryPromise() ?? Promise.resolve());
-  if (busy || getContext()?.chat !== chat) return;
+  if (busy || !chatStillOpen(chat, chatId)) return;
   const floor = prevAiFloor(chat, false);
   if (floor < 0) return;
   if (leafValid(chat[floor])) { await refreshEditedReplyLeaf(); return; }
   await maybeSummarizePrevAi(false, false, true, true);
   // 先补的是唯一的旧缺口时,接着摘这条新回复
-  if (getContext()?.chat === chat && !leafValid(chat[floor]) && !busy && holesExceptLast(chat).length === 0) {
+  if (chatStillOpen(chat, chatId) && !leafValid(chat[floor]) && !busy && holesExceptLast(chat).length === 0) {
     await maybeSummarizePrevAi(false, false, true, true);
   }
-  if (getContext()?.chat === chat && leafValid(chat[floor])) rememberReplyLeaf(chat, floor);
+  if (chatStillOpen(chat, chatId) && leafValid(chat[floor])) rememberReplyLeaf(chat, chatId, floor);
 }
 
 /**
@@ -3312,16 +3319,25 @@ export function bindEngine(): void {
 
   // 回复结束后立即摘要(可选,默认关)。口径与札记、世界书的自动生成相同:产出新正文的生成
   // (normal/regenerate/swipe/continue)真正渲染出 AI 回复、且没有被停止,结束后才摘要这条回复。
-  let replyAllowed = false;
-  let replyRendered = false;
+  // 「回复已渲染」和「生成结束」的先后在流式、非流式下相反,由 ReplyEndTracker 两种都认,一次生成只收尾一次。
+  const replyEnd = new ReplyEndTracker();
   let replyTimer: ReturnType<typeof setTimeout> | null = null;
   const clearReplyTimer = () => { if (replyTimer) clearTimeout(replyTimer); replyTimer = null; };
+  const scheduleReplySummary = () => {
+    if (!apiSettings.summarizeOnReplyEnd) return;
+    const ctx = getContext();
+    if (!ctx) return;
+    const chat = ctx.chat ?? [], count = chat.length, chatId = ctx.getCurrentChatId?.();
+    clearReplyTimer();
+    replyTimer = setTimeout(() => {
+      replyTimer = null;
+      if (chatStillOpen(chat, chatId) && chat.length === count) void summarizeFinishedReply(chat, chatId);
+    }, REPLY_END_SUMMARY_DELAY_MS);
+  };
   if (et.GENERATION_STARTED) {
     es.on(et.GENERATION_STARTED, (type?: string, _opts?: unknown, dryRun?: boolean) => {
-      if (dryRun || type === 'quiet' || type === 'impersonate') return;
+      if (!replyEnd.start(type, dryRun)) return;
       clearReplyTimer();
-      replyRendered = false;
-      replyAllowed = type == null || ['normal', 'regenerate', 'swipe', 'continue'].includes(String(type));
       // 翻页重新生成:新回复写入前,这条消息里还是被换掉那一页的正文,当前时间不能从它取
       const chat = getContext()?.chat ?? [];
       const last = chat[chat.length - 1];
@@ -3336,29 +3352,17 @@ export function bindEngine(): void {
     es.on(beforeFloorsPicked, (type?: string, _opts?: unknown, dryRun?: boolean) => syncWindowBeforeGeneration(type, dryRun));
   }
   if (et.CHARACTER_MESSAGE_RENDERED) {
-    es.on(et.CHARACTER_MESSAGE_RENDERED, (_floor?: unknown, type?: unknown) => {
-      if (replyAllowed && type !== 'quiet' && type !== 'impersonate' && type !== 'first_message') replyRendered = true;
+    es.on(et.CHARACTER_MESSAGE_RENDERED, (floor?: unknown, type?: unknown) => {
+      if (replyEnd.render(floor, type)) scheduleReplySummary();
     });
   }
-  if (et.GENERATION_STOPPED) es.on(et.GENERATION_STOPPED, () => { clearReplyTimer(); replyAllowed = false; replyRendered = false; markRegenerating(null); });
+  if (et.GENERATION_STOPPED) es.on(et.GENERATION_STOPPED, () => { clearReplyTimer(); replyEnd.reset(); markRegenerating(null); });
   if (et.GENERATION_ENDED) {
     es.on(et.GENERATION_ENDED, () => {
       // 借用主 API 时推迟的摘要:酒馆在发出这个事件之后才退出生成状态,稍等一拍再看
       if (summaryAfterGeneration) setTimeout(runDeferredSummary, 0);
       markRegenerating(null);
-      const eligible = replyAllowed && replyRendered;
-      replyAllowed = false;
-      replyRendered = false;
-      if (!eligible || !apiSettings.summarizeOnReplyEnd) return;
-      const ctx = getContext();
-      if (!ctx) return;
-      const chat = ctx.chat ?? [], count = chat.length, chatId = ctx.getCurrentChatId?.();
-      clearReplyTimer();
-      replyTimer = setTimeout(() => {
-        replyTimer = null;
-        const now = getContext();
-        if (now?.chat === chat && now.getCurrentChatId?.() === chatId && chat.length === count) void summarizeFinishedReply(chat);
-      }, REPLY_END_SUMMARY_DELAY_MS);
+      if (replyEnd.end()) scheduleReplySummary();
     });
   }
 
@@ -3398,6 +3402,7 @@ export function bindEngine(): void {
     es.on(et.CHAT_CHANGED, () => {
       // 记忆重载由 store 的 CHAT_CHANGED 监听负责;此处仅在其后刷新注入
       markRegenerating(null);
+      replyEnd.reset(); // 还没收尾的那次生成属于上个聊天
       summaryAfterGeneration = false; // 推迟的摘要属于上个聊天
       clearRecallInjection(); // 切聊天先抹掉上个聊天的召回残留(新聊天下次生成再重算)
       clearRecallDebug(); // 「上次召回」的面板和快捷回复按钮也只说当前聊天

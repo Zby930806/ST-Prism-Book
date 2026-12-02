@@ -10,6 +10,7 @@ import {
   truncatedReply, type ReplyMeta, type TimeoutInfo,
 } from './errors';
 import { normalizeApiUrl as normalizeUrl } from './url';
+import { parseCustomHeaders, parseCustomRequest, type CustomRequest, type CustomRequestSource } from './customRequest';
 
 export { ApiError } from './errors';
 
@@ -132,19 +133,32 @@ export async function requestCompletion(
   return requestCompletionAtUrl(channel, messages, normalizeUrl(channel.url), opts);
 }
 
+/** 自定义请求头或请求体填写有误:写明是哪个 API 的哪一段、错在哪里。带着读不出来的设置不发请求。 */
+function customRequestFailure(name: string | undefined, field: string, error: string): ApiError {
+  return apiFailure('config', `「${name || '未命名渠道'}」的${field}填写有误`, `${error}。请在该 API 的设置里改正后重试。`);
+}
+
+/** 渠道的自定义请求头、请求体(读成对象);填写有误时抛出说明。 */
+function customRequestOf(channel: CustomRequestSource & { name?: string }): CustomRequest {
+  const parsed = parseCustomRequest(channel);
+  if (!parsed.ok) throw customRequestFailure(channel.name, parsed.field, parsed.error);
+  return parsed.value;
+}
+
 /**
  * 构造发给 ST 代理的请求体(纯函数,便于测两条分支的产物)。
  *
- * 两条分支,按渠道有没有设思考强度二选一:
+ * 两条分支,按渠道有没有设思考强度、有没有填自定义请求头或请求体二选一:
  *
- * ① 未设(reasoningEffort 为空 = auto):走 `chat_completion_source: 'openai'`,
- *    与加本功能之前**逐字节一致**——存量用户零变化。
+ * ① 都没有(reasoningEffort 为空 = auto,自定义两项留空):走 `chat_completion_source: 'openai'`,
+ *    与加这些功能之前**逐字节一致**——存量用户零变化。
  *
- * ② 已设:走 `'custom'`。因为 ST 代理对 openai 源的 reasoning_effort 卡**模型名白名单**
+ * ② 设了其中任何一项:走 `'custom'`。因为 ST 代理对 openai 源的 reasoning_effort 卡**模型名白名单**
  *    (src/constants.js 的 OPENAI_REASONING_EFFORT_MODELS,精确匹配 o1/o3/gpt-5 那批),
- *    模型名对不上就静默丢弃、还照样返回 200(实测确认),用户设了却无效且看不出来。
- *    custom 源的 custom_include_body 由服务端 mergeObjectWithYaml 直接并进上游请求体,
- *    不过任何白名单,任意字段/嵌套对象都能透传。
+ *    模型名对不上就静默丢弃、还照样返回 200(实测确认),用户设了却无效且看不出来;
+ *    openai 源也没有地方带别的请求头和请求体参数。
+ *    custom 源的 custom_include_headers、custom_include_body 由服务端 mergeObjectWithYaml 直接并进上游的请求头和请求体,
+ *    不过任何白名单,任意字段/嵌套对象都能透传(1.12.13 和 1.15.0 的 src/endpoints/backends/chat-completions.js 都是这样)。
  *
  * 两条路都仍然走 ST 服务端转发(同一个 /generate 端点),没有浏览器直连,
  * 因此 CORS、密钥不落浏览器、SSE 转发等性质完全不变。
@@ -156,7 +170,14 @@ export async function requestCompletion(
  * - custom_include_* 是 YAML 字符串且**解析失败会静默忽略**(util.js 的 catch 是空的)。
  *   key 里带 `:` `#` `{` 或以 `*` 开头都会让 YAML 解析炸 → header 没注入 →
  *   退回用 ST 的 Custom 密钥,可能把用户另一个服务商的 key 发到本端点。
- *   故一律用 JSON.stringify 生成(YAML 是 JSON 的超集),转义交给它,不手拼。
+ *   故一律用 JSON.stringify 生成(YAML 是 JSON 的超集),转义交给它,不手拼;
+ *   用户填的自定义请求头、请求体也先在浏览器里读成对象(api/customRequest.ts),填写有误时报错、不发请求。
+ *
+ * 自定义两项的先后:
+ * - 请求头:先放按密钥生成的 Authorization,再放用户填的;用户自己写了 Authorization 就用用户的。
+ * - 请求体:服务端把 custom_include_body 铺在 model、temperature、max_tokens 等之后,同名时以用户填的为准;
+ *   思考强度下拉生成的 reasoning_effort 也会被用户填的同名参数盖掉。
+ * - 「排除参数」里列出的名称,用户填在自定义请求体里的同名参数同样不发(与酒馆「附加参数」的先加后删一致)。
  *
  * 另:请求体固定带 `tool_choice: 'none'`,这是给第三方 fetch 拦截器的声明式放行握手。
  * 酒馆助手预设脚本(如 Kemini Dramatron 面板)可能 monkey-patch `window.parent.fetch`,
@@ -166,15 +187,20 @@ export async function requestCompletion(
  * 对上游无影响:ST 服务端只在 tools 为非空数组时才转发 tool_choice
  * (src/endpoints/backends/chat-completions.js),本函数从不发 tools,该字段到不了服务商。
  *
- * (与柏宝绘 src/api/client.ts 的同名函数同源,行为保持一致。)
+ * (思考强度、tool_choice 两部分与柏宝绘 src/api/client.ts 的同名函数同源;自定义请求头、请求体是本插件加的。)
  */
 export function buildRequestBody(
   channel: ApiChannel,
   messages: ChatMsg[],
   reverseProxy: string,
   stream: boolean,
+  custom: CustomRequest = customRequestOf(channel),
 ): Record<string, unknown> {
   const effort = channel.reasoningEffort?.trim() ?? '';
+  const excluded = new Set((channel.excludeParams ?? []).map(p => p.trim()).filter(Boolean));
+  const extraBody = Object.fromEntries(Object.entries(custom.body).filter(([name]) => !excluded.has(name)));
+  const includeBody = { ...(effort ? { reasoning_effort: effort } : {}), ...extraBody };
+  const viaCustom = !!effort || Object.keys(custom.headers).length > 0 || Object.keys(extraBody).length > 0;
   const common = {
     model: channel.model,
     messages,
@@ -189,12 +215,12 @@ export function buildRequestBody(
     frequency_penalty: 0,
   };
 
-  const body: Record<string, unknown> = effort
+  const body: Record<string, unknown> = viaCustom
     ? {
         chat_completion_source: 'custom',
         custom_url: reverseProxy,
-        custom_include_headers: JSON.stringify({ Authorization: `Bearer ${channel.key || ''}` }),
-        custom_include_body: JSON.stringify({ reasoning_effort: effort }),
+        custom_include_headers: JSON.stringify({ Authorization: `Bearer ${channel.key || ''}`, ...custom.headers }),
+        ...(Object.keys(includeBody).length ? { custom_include_body: JSON.stringify(includeBody) } : {}),
         ...common,
       }
     : {
@@ -207,16 +233,18 @@ export function buildRequestBody(
   // 排除参数:把用户指定的字段从 body 删掉,规避不接受这些参数的兼容端点报错。
   // 注:固定路由字段(chat_completion_source/reverse_proxy 等)不应被删,但全凭用户填写,
   // 这里只做忠实剔除——文案会提示填采样参数名(temperature/max_tokens/...)。
-  for (const p of channel.excludeParams ?? []) {
-    const key = p.trim();
-    if (key) delete body[key];
-  }
+  for (const key of excluded) delete body[key];
   return body;
 }
 
-/** 本次请求实际发送的最大输出;被「排除参数」去掉时由服务商自行决定。 */
-function sentMaxTokens(channel: ApiChannel): number | undefined {
-  return (channel.excludeParams ?? []).some(p => p.trim() === 'max_tokens') ? undefined : normalizeChannelMaxTokens(channel.maxTokens);
+/**
+ * 本次请求实际发送的最大输出;被「排除参数」去掉时由服务商自行决定。
+ * 自定义请求体里写了 max_tokens 时,发给服务商的是那个数(见 buildRequestBody)。
+ */
+function sentMaxTokens(channel: ApiChannel, custom: CustomRequest): number | undefined {
+  if ((channel.excludeParams ?? []).some(p => p.trim() === 'max_tokens')) return undefined;
+  const override = custom.body.max_tokens;
+  return typeof override === 'number' && Number.isFinite(override) ? override : normalizeChannelMaxTokens(channel.maxTokens);
 }
 
 async function requestCompletionAtUrl(
@@ -239,8 +267,9 @@ async function requestCompletionAtUrl(
     channel.prefill === false && messages[messages.length - 1]?.role === 'assistant'
       ? messages.slice(0, -1)
       : messages;
-  const body = buildRequestBody(channel, outMessages, reverseProxy, stream);
-  const maxTokens = sentMaxTokens(channel);
+  const custom = customRequestOf(channel);
+  const body = buildRequestBody(channel, outMessages, reverseProxy, stream, custom);
+  const maxTokens = sentMaxTokens(channel, custom);
 
   const timeoutSec = validTimeoutSec(channel.timeoutSec);
   // 流式请求按空闲时长计时(见 withTimeout),非流式按整次请求计时
@@ -693,20 +722,31 @@ const STATUS_URL = '/api/backends/chat-completions/status';
 /**
  * 拉取渠道可用的模型列表(走 ST 的 /status 代理,标准 /v1/models)。
  * 只需 url + key,不需要先填 model。
+ * 填了自定义请求头时改走 custom 源把它们带上(有的服务靠请求头认证,不带就拉不到列表);
+ * 没填时与以前相同。自定义请求体只用于补全请求,这里不看。
  */
 export async function fetchModels(
-  channel: Pick<ApiChannel, 'url' | 'key'> & Partial<Pick<ApiChannel, 'timeoutSec'>>,
+  channel: Pick<ApiChannel, 'url' | 'key'> & Partial<Pick<ApiChannel, 'timeoutSec' | 'customHeaders' | 'name'>>,
   opts: Pick<RequestOptions, 'signal'> = {},
 ): Promise<string[]> {
   const ctx = getContext();
   if (!ctx) throw apiFailure('config', '酒馆上下文还没准备好', '请等页面加载完成后重试。');
   if (!channel.url) throw apiFailure('config', '请先填写 API 地址');
 
-  const body = {
-    chat_completion_source: 'openai',
-    reverse_proxy: normalizeUrl(channel.url),
-    proxy_password: channel.key || '',
-  };
+  const headers = parseCustomHeaders(channel.customHeaders);
+  if (!headers.ok) throw customRequestFailure(channel.name, '自定义请求头', headers.error);
+  const body = Object.keys(headers.value).length
+    ? {
+        chat_completion_source: 'custom',
+        custom_url: normalizeUrl(channel.url),
+        // 与 buildRequestBody 相同:custom 源不读 proxy_password,密钥靠 Authorization 盖掉酒馆自己保存的 Custom 密钥
+        custom_include_headers: JSON.stringify({ Authorization: `Bearer ${channel.key || ''}`, ...headers.value }),
+      }
+    : {
+        chat_completion_source: 'openai',
+        reverse_proxy: normalizeUrl(channel.url),
+        proxy_password: channel.key || '',
+      };
 
   const timeoutSec = validTimeoutSec(channel.timeoutSec);
   return withTimeout(timeoutSec, opts.signal, '拉取模型', async ({ signal }) => {

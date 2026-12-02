@@ -452,16 +452,26 @@ describe('候选失败及后续编辑不能被恢复覆盖', () => {
     expect(target.chat[1].mes).toBe('等待保存期间用户改过的内容');
     expect(target.saveMetadata).not.toHaveBeenCalled();
   });
-  it('明确更换 chat 数组即可接续；允许暂复用 id/meta 且只提供 saveChat', async () => {
+  it('宿主只提供 saveChat（没有单独的元数据保存和重载接口）时照样接续', async () => {
     Object.assign(source, { saveMetadata: undefined, reloadCurrentChat: undefined });
-    doNewChat.mockImplementationOnce(async () => { source.chat = []; });
-    // 旧宿主没有 CHAT_CHANGED 重载；只移除旧森林作为它的新聊初始化。
-    source.chatMetadata[MEMORY_KEY] = { version: 3, summaries: [] };
-    loadMemory();
+    // 同一个上下文对象上换聊天：消息数组清空重填（仍是原来那个对象），元数据对象和聊天 id 换成新的。
+    const sameArray = source.chat;
+    doNewChat.mockImplementationOnce(async () => { source.chat.length = 0; source.chatMetadata = {}; source.id = 'source-new'; loadMemory(); });
     expect(await createNewChatWithCarryover()).toBe(true);
+    expect(source.chat).toBe(sameArray);
     expect(source.chat[0].extra!.bbs_leaf!.seed).toBe(true);
     expect(source.saveChat).toHaveBeenCalledTimes(2);
     expect(source.saveMetadataDebounced).not.toHaveBeenCalled();
+  });
+  it('只换了消息数组、聊天 id 没换时不算建出了新对话，不写入', async () => {
+    doNewChat.mockImplementationOnce(async () => { source.chat = []; });
+    source.chatMetadata[MEMORY_KEY] = { version: 3, summaries: [] };
+    loadMemory();
+    expect(await createNewChatWithCarryover()).toBe(false);
+    expect(source.chat).toEqual([]);
+    expect(source.saveChat).toHaveBeenCalledTimes(1);
+    expect(source.saveMetadata).not.toHaveBeenCalled();
+    expect(notices.toast).toHaveBeenLastCalledWith(expect.stringContaining('无法确认新对话归属'), 'error');
   });
   for (const boundary of ['interface', 'bundle', 'sourceSave'] as const) {
     it.each(['protected', 'convert', 'converting'] as const)(boundary + ' 返回时变为 %s，禁止继续建聊', async mode => {

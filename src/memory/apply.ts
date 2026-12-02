@@ -731,32 +731,70 @@ export function itemReachableAtScene(
 }
 
 /**
+ * 场景树的定位器:把「地点文字或路径 → 场景节点」要用到的东西各整理一次,在同一棵树上反复定位时共用;
+ * 每一项都到第一次用到时才整理。匹配规则和先后取舍见 findCurrentSceneId。
+ */
+interface SceneLocator {
+  locate(here: string, locationPath?: string[]): string;
+  /** 按 id 取节点;id 重复时取靠前的一个,没有返回 null。 */
+  node(id: string): MemScene | null;
+}
+
+function sceneLocator(scenes: MemScene[]): SceneLocator {
+  let byId: Map<string, MemScene> | undefined;
+  let named: Array<{ id: string; depth: number; name: string; joined: string }> | undefined;
+  const byText = new Map<string, string>();
+  const nodes = (): Map<string, MemScene> => {
+    if (!byId) {
+      byId = new Map();
+      for (const s of scenes) if (!byId.has(s.id)) byId.set(s.id, s);
+    }
+    return byId;
+  };
+  // 收紧模糊匹配(兜底):只看本级名 + 完整路径串,取最深;一样深的取靠前的
+  const matchText = (h: string): string => {
+    const known = byText.get(h);
+    if (known !== undefined) return known;
+    named ??= scenes.map(s => ({ id: s.id, depth: s.path.length, name: (s.name ?? '').trim(), joined: s.path.join('').trim() }));
+    let id = '';
+    let depth = -1;
+    for (const s of named) {
+      if (s.depth <= depth) continue;
+      if ((s.name && (s.name.includes(h) || h.includes(s.name))) || (s.joined && (s.joined.includes(h) || h.includes(s.joined)))) {
+        id = s.id ?? '';
+        depth = s.depth;
+      }
+    }
+    byText.set(h, id);
+    return id;
+  };
+  return {
+    locate(here, locationPath) {
+      // [] 明确表示当前没有树节点锚点，不能再用目的地子串猜位置。缺省保留旧数据兼容。
+      if (locationPath?.length === 0) return '';
+      // 1) 权威路径:精确 → 最长存在前缀
+      const lp = normScenePath(locationPath);
+      if (lp.length) {
+        const known = nodes();
+        for (let depth = lp.length; depth >= 1; depth--) {
+          const id = sceneId(lp.slice(0, depth));
+          if (known.has(id)) return id;
+        }
+      }
+      // 2) 模糊匹配
+      const h = (here ?? '').trim();
+      return h ? matchText(h) : '';
+    },
+    node: id => nodes().get(id) ?? null,
+  };
+}
+
+/**
  * 当前地点 ↔ 场景树的「权威定位」:返回当前所在节点 id(找不到返回 '')。
  * 注入端与场景页**共用此函数**,杜绝两处分叉导致页面/提示词不一致。
  */
 export function findCurrentSceneId(scenes: MemScene[], here: string, locationPath?: string[]): string {
-  // [] 明确表示当前没有树节点锚点，不能再用目的地子串猜位置。缺省保留旧数据兼容。
-  if (locationPath?.length === 0) return '';
-  const byId = new Map(scenes.map(s => [s.id, s]));
-
-  // 1) 权威路径:精确 → 最长存在前缀
-  const lp = normScenePath(locationPath);
-  if (lp.length) {
-    for (let depth = lp.length; depth >= 1; depth--) {
-      const id = sceneId(lp.slice(0, depth));
-      if (byId.has(id)) return id;
-    }
-  }
-
-  // 2) 收紧模糊匹配(兜底):只看本级名 + 完整路径串,取最深
-  const h = (here ?? '').trim();
-  if (!h) return '';
-  let best: MemScene | null = null;
-  for (const s of scenes) {
-    const hit = sceneNameReachable(s.name, h) || sceneNameReachable(s.path.join(''), h);
-    if (hit && (!best || s.path.length > best.path.length)) best = s;
-  }
-  return best?.id ?? '';
+  return sceneLocator(scenes).locate(here, locationPath);
 }
 
 /**
@@ -786,6 +824,7 @@ export function sceneRelation(pPath: string[], nPath: string[]): SceneRel {
  *  - 'nearby' :抬头最多一级就与主角共处(上一级祖先 / 后代 / 旁支共享直接父)。
  *  - 'absent' :更上级祖先(街区/校区)或更远旁支。
  * 显式空路径只认自由地点完全相同，否则 unknown；历史缺省路径保留双向包含兜底。
+ * 对同一份场景和主角位置逐个判断很多角色时用 scenePresence,场景树只整理一次。
  */
 export function classifyNpcPresence(
   npc: MemNpc,
@@ -793,20 +832,61 @@ export function classifyNpcPresence(
   here: string,
   locationPath?: string[],
 ): NpcPresence {
-  if (npc.follow === true) return 'present';
-  if (npc.locationStale || !npc.location?.trim()) return 'unknown';
-  // 主角当前节点:走权威 findCurrentSceneId(优先 locationPath 精确定位,再模糊兜底)
-  // 先算出 id 再查节点:写在 find 的回调里会对每个场景各重算一遍,场景多时整份状态注入要慢上百倍
-  const curId = findCurrentSceneId(scenes, here, locationPath);
-  const cur = scenes.find(s => s.id === curId) ?? null;
-  if (!cur && locationPath?.length === 0) return sameFreeLocation(npc.location, here) ? 'present' : 'unknown';
-  if (!cur) return sceneNameReachable(npc.location, here) ? 'present' : 'absent';
-  // NPC 所在地同样解析成节点后比路径
-  const npcSceneId = findCurrentSceneId(scenes, npc.location ?? '');
-  const n = scenes.find(s => s.id === npcSceneId) ?? null;
-  if (!n) return sceneNameReachable(npc.location, here) ? 'present' : 'absent';
-  const rel = sceneRelation(cur.path, n.path);
-  return rel === 'same' ? 'present' : rel === 'near' ? 'nearby' : 'absent';
+  return scenePresence(scenes, here, locationPath).classify(npc);
+}
+
+/** 主角在某个位置时,各个角色的在场情况。 */
+export interface ScenePresence {
+  /** 在场分档,规则见 classifyNpcPresence */
+  classify(npc: MemNpc): NpcPresence;
+  /** 位置已过期的角色最后确认的地点与主角所在处的关系,规则见 staleLastSeenRelation */
+  lastSeen(npc: MemNpc): 'same' | 'near' | null;
+}
+
+/**
+ * 按同一份场景和主角位置判断很多角色时共用:主角所在节点只定位一次,场景树只整理一次,同一个地点文字只解析一次。
+ * 逐个角色各扫一遍全部地点时,耗时随「角色数 × 地点数」增长,长聊天上是状态注入里最重的一项。
+ */
+export function scenePresence(scenes: MemScene[], here: string, locationPath?: string[]): ScenePresence {
+  const locator = sceneLocator(scenes);
+  // 主角当前节点:优先 locationPath 精确定位,再模糊兜底
+  let cur: MemScene | null | undefined;
+  const byPlace = new Map<string, NpcPresence>();
+  /** 没有随行、位置有效的角色按所在地判断;place 已去掉首尾空白。 */
+  const at = (place: string): NpcPresence => {
+    const known = byPlace.get(place);
+    if (known) return known;
+    if (cur === undefined) cur = locator.node(locator.locate(here, locationPath));
+    let presence: NpcPresence;
+    if (!cur && locationPath?.length === 0) presence = sameFreeLocation(place, here) ? 'present' : 'unknown';
+    else if (!cur) presence = sceneNameReachable(place, here) ? 'present' : 'absent';
+    else {
+      // NPC 所在地同样解析成节点后比路径
+      const n = locator.node(locator.locate(place));
+      if (!n) presence = sceneNameReachable(place, here) ? 'present' : 'absent';
+      else {
+        const rel = sceneRelation(cur.path, n.path);
+        presence = rel === 'same' ? 'present' : rel === 'near' ? 'nearby' : 'absent';
+      }
+    }
+    byPlace.set(place, presence);
+    return presence;
+  };
+  return {
+    classify(npc) {
+      if (npc.follow === true) return 'present';
+      if (npc.locationStale) return 'unknown';
+      const place = npc.location?.trim();
+      return place ? at(place) : 'unknown';
+    },
+    lastSeen(npc) {
+      if (npc.follow === true || !npc.locationStale) return null;
+      const place = npc.location?.trim();
+      if (!place) return null;
+      const p = at(place);
+      return p === 'present' ? 'same' : p === 'nearby' ? 'near' : null;
+    },
+  };
 }
 
 /** 无树锚点时只认完全相同的非空自由地点，不从先后或包含关系推断同处。 */
@@ -821,14 +901,10 @@ function sameFreeLocation(a: string | undefined, b: string): boolean {
  * 不改变在场分档本身(仍按位置未确认处理)。去向已明确不明(location 被清空)的不算。
  */
 export function staleLastSeenRelation(npc: MemNpc, scenes: MemScene[], here: string, locationPath?: string[]): 'same' | 'near' | null {
-  if (npc.follow === true || !npc.locationStale) return null;
-  const place = npc.location?.trim();
-  if (!place) return null;
-  const p = classifyNpcPresence({ ...npc, location: place, locationStale: false }, scenes, here, locationPath);
-  return p === 'present' ? 'same' : p === 'nearby' ? 'near' : null;
+  return scenePresence(scenes, here, locationPath).lastSeen(npc);
 }
 
-/** 包含式双向匹配(地名命名粗细不一时的兜底);空串不匹配。供 findCurrentSceneId 内部用。 */
+/** 包含式双向匹配(地名命名粗细不一时的兜底);空串不匹配。 */
 function sceneNameReachable(a: string | undefined, b: string): boolean {
   const x = (a ?? '').trim();
   const y = b.trim();

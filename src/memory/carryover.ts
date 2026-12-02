@@ -334,6 +334,8 @@ export async function createNewChatWithCarryover(): Promise<boolean> {
   const sourceChatId = ctx.getCurrentChatId?.();
   const sourceCharacter = ctx.characterId;
   const sourceDb = currentVectorDb();
+  // 酒馆里消息数组在整个页面生命周期是同一个对象(换聊天只是清空重填),数组引用分不出聊天有没有换;
+  // 起作用的是元数据对象的引用和事先记下的聊天 id。
   const requireSource = () => {
     const current = getContext();
     if (current?.chat !== sourceChat || current?.chatMetadata !== sourceMeta ||
@@ -425,9 +427,10 @@ export async function createNewChatWithCarryover(): Promise<boolean> {
     const targetChat = targetCtx.chat;
     const targetMeta = targetCtx.chatMetadata;
     const targetId = targetCtx.getCurrentChatId?.();
-    // 新聊天必须有独立消息数组；宿主可暂时复用 metadata/id，不能要求三者都更换。
-    // 后续等待仍绑定这次捕获的完整三元组，任何单项漂移都停止。
-    if (!targetId || targetChat === sourceChat ||
+    // 新对话的归属按聊天 id 判断,不看消息数组是否换了对象(酒馆里它始终是同一个)。
+    // 建聊接口没有切换(酒馆没选中角色、正开着新建角色的界面时会直接返回)或又回到原聊天时 id 不变,在这里停下,不往原聊天里写。
+    // 目标里已有用户消息或摘要由下面「目标对话已有历史」拦住;后续等待仍绑定这次捕获的数组、元数据和 id,任何一项变了都停止。
+    if (!targetId || targetId === sourceChatId ||
         targetCtx.characterId !== sourceCharacter || targetCtx.groupId || currentVectorDb() !== sourceDb) {
       throw new Error('无法确认新对话归属，未写入携带数据');
     }

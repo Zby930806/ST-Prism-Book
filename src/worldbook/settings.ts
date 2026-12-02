@@ -32,7 +32,7 @@ const defaults = (): WorldbookSettings => ({
   channel: {
     id: 'prism-worldbook-independent', name: '世界书专用 API', url: '', key: '', model: '',
     temperature: 0.4, maxTokens: 8000, timeoutSec: 180, stream: true,
-    prefill: false, excludeParams: [], reasoningEffort: '',
+    prefill: false, excludeParams: [], reasoningEffort: '', customHeaders: '', customBody: '',
   },
   permission: 'create',
   auto: { enabled: false, interval: 10 },
@@ -73,6 +73,9 @@ export function normalizeWorldbookSettings(value: WorldbookSettings | Record<str
       stream: c.stream !== false, prefill: c.prefill === true,
       excludeParams: Array.isArray(c.excludeParams) ? c.excludeParams.filter((p): p is string => typeof p === 'string') : [],
       reasoningEffort: typeof c.reasoningEffort === 'string' ? c.reasoningEffort.trim() : '',
+      // 自定义请求头、请求体：旧设置没有这两项时为空，不加请求头、不改请求体
+      customHeaders: typeof c.customHeaders === 'string' ? c.customHeaders.trim() : '',
+      customBody: typeof c.customBody === 'string' ? c.customBody.trim() : '',
     },
     permission,
     auto: { enabled: auto.enabled === true, interval: int(auto.interval, d.auto.interval, AUTO_INTERVAL_BOUNDS[0], AUTO_INTERVAL_BOUNDS[1]) },

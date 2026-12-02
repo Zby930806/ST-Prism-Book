@@ -508,11 +508,63 @@ describe('自动触发严格时序与摘要隐藏兼容', () => {
     ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', 1, type); ctx.eventSource.emit!('GENERATION_ENDED');
     await vi.advanceTimersByTimeAsync(600); expect(completion).not.toHaveBeenCalled();
   });
-  it('先 ENDED 后 RENDERED 不调度，下一轮也不能继承上一轮渲染证据', async () => {
+  it('只有 ENDED、或 ENDED 之后到的渲染事件不是这次生成写出的回复时不调度，下一轮也不能继承上一轮渲染证据', async () => {
     bindNotesLifecycle(); ctx.eventSource.emit!('GENERATION_STARTED', 'normal'); ctx.eventSource.emit!('GENERATION_ENDED');
-    ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', 1, 'normal'); await vi.advanceTimersByTimeAsync(600);
+    // 请求失败的生成没有回复；之后重绘旧楼层、/sendas 插入消息发来的渲染事件不算
+    ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', 1, 'normal');
+    ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', 1);
+    ctx.chat.push(message('脚本插入的一条。'));
+    ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', 2, 'command'); await vi.advanceTimersByTimeAsync(600);
     expect(completion).not.toHaveBeenCalled();
     ctx.eventSource.emit!('GENERATION_STARTED', 'normal'); ctx.eventSource.emit!('GENERATION_ENDED');
+    await vi.advanceTimersByTimeAsync(600); expect(completion).not.toHaveBeenCalled();
+  });
+  // 流式输出时酒馆先发 GENERATION_ENDED（不等监听器），再发 CHARACTER_MESSAGE_RENDERED
+  it.each([undefined, 'normal', 'regenerate', 'swipe', 'continue'])('流式顺序（先 ENDED 后 RENDERED）：%s 在回复渲染后调度一次', async type => {
+    bindNotesLifecycle();
+    ctx.eventSource.emit!('GENERATION_STARTED', type);
+    let floor = 1;
+    if (type === 'regenerate') ctx.chat.splice(1, 1, message('她没有进去，在门口停住了。'));
+    else if (type === 'swipe') Object.assign(ctx.chat[1], { swipes: ['她走进房间。', '她绕到了后院。'], swipe_id: 1, mes: '她绕到了后院。' });
+    else if (type === 'continue') ctx.chat[1].mes += '她把门带上。';
+    else { ctx.chat.push(message('然后呢？', { is_user: true }), message('她在窗边坐下。')); floor = 3; }
+    ctx.eventSource.emit!('GENERATION_ENDED'); await vi.advanceTimersByTimeAsync(600);
+    expect(completion).not.toHaveBeenCalled();
+    ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', floor, type); await vi.advanceTimersByTimeAsync(499);
+    expect(completion).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1); expect(completion).toHaveBeenCalledTimes(1);
+    // 同一次生成之后重复到来的事件不再调度
+    ctx.eventSource.emit!('GENERATION_ENDED'); ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', floor, type);
+    await vi.advanceTimersByTimeAsync(600); expect(completion).toHaveBeenCalledTimes(1);
+  });
+  it('流式顺序下停止后酒馆仍渲染半截回复，不调度；拦截器等待期间停止后的第二次 ENDED 也不调度', async () => {
+    bindNotesLifecycle(); ctx.eventSource.emit!('GENERATION_STARTED', 'normal');
+    ctx.chat.push(message('然后呢？', { is_user: true }), message('她在窗'));
+    ctx.eventSource.emit!('GENERATION_ENDED'); ctx.eventSource.emit!('GENERATION_STOPPED');
+    ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', 3, 'normal'); await vi.advanceTimersByTimeAsync(600);
+    expect(completion).not.toHaveBeenCalled();
+    ctx.eventSource.emit!('GENERATION_STARTED', 'normal');
+    ctx.eventSource.emit!('GENERATION_ENDED'); ctx.eventSource.emit!('GENERATION_STOPPED'); ctx.eventSource.emit!('GENERATION_ENDED');
+    ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', 3); await vi.advanceTimersByTimeAsync(600);
+    expect(completion).not.toHaveBeenCalled();
+  });
+  it('流式顺序下静默生成、代写、试算不调度', async () => {
+    bindNotesLifecycle();
+    for (const type of ['quiet', 'impersonate']) {
+      ctx.eventSource.emit!('GENERATION_STARTED', type); ctx.eventSource.emit!('GENERATION_ENDED');
+      ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', 1, type);
+    }
+    ctx.eventSource.emit!('GENERATION_STARTED', 'normal', {}, true);
+    ctx.chat.push(message('试算时不会真的写出回复。'));
+    ctx.eventSource.emit!('GENERATION_ENDED'); ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', 2, 'normal');
+    await vi.advanceTimersByTimeAsync(600); expect(completion).not.toHaveBeenCalled();
+  });
+  it('生成没有收尾就换了聊天：换到的聊天里的渲染事件不调度', async () => {
+    bindNotesLifecycle(); ctx.eventSource.emit!('GENERATION_STARTED', 'normal');
+    ctx.eventSource.emit!('GENERATION_ENDED'); // 请求失败，没有回复
+    current = context('chat-b');
+    ctx.eventSource.emit!('CHAT_CHANGED');
+    ctx.eventSource.emit!('CHARACTER_MESSAGE_RENDERED', 1);
     await vi.advanceTimersByTimeAsync(600); expect(completion).not.toHaveBeenCalled();
   });
   it.each(['before-end', 'after-end'] as const)('GENERATION_STOPPED 在 %s 清除资格或计时器', async when => {

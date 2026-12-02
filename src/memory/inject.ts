@@ -16,7 +16,7 @@ import { npcLocationLabel } from './npcLocation';
 import { apiSettings, engineActiveHere } from '@/api/settings';
 import type { STMessage } from '@/st/context';
 import { getContext } from '@/st/context';
-import { buildSceneLocationIndex, classifyNpcPresence, findCurrentSceneId, getLeaf, itemReachableAtScene, leafValid, staleLastSeenRelation } from './apply';
+import { buildSceneLocationIndex, findCurrentSceneId, getLeaf, itemReachableAtScene, leafValid, scenePresence, type ScenePresence } from './apply';
 import { fmtItems, fmtPlans, fmtResolvedPlans, renderVarsState, selectRecentResolvedPlans, MEMORY_BRIEFING_NOTE, MEMORY_BRIEFING_END, MEMORY_BRIEFING_HISTORY_END } from './prompts';
 import { fmtLifeDetail } from './lifeDetails';
 import { fmtKnowledgeInjection } from './knowledge';
@@ -387,20 +387,18 @@ function aiFloorsAfter(chat: STMessage[] | null, floor: number): number {
  * 伤势进展提醒:主角、主要角色、在场与同区域的 NPC 中,伤情记录满一天(故事时间不明时按回复楼层数)未更新的,
  * 提醒正文模型写到伤处或相关行动时按轻重体现进展,与本轮无关时不必提及。只覆盖随正文发送的角色(主角信息、NPC 名册的开关);不改记录。
  */
-function buildInjuryReminder(protagonistOn: boolean, npcsOn: boolean): string {
+function buildInjuryReminder(protagonistOn: boolean, npcsOn: boolean, presence: ScenePresence): string {
   const chat = getContext()?.chat ?? null;
   const subjects: InjuryReminderSubject[] = [];
   if (protagonistOn && oneLine(memory.protagonist.condition)) {
     subjects.push({ name: getContext()?.name1?.trim() || '主角', condition: memory.protagonist.condition, conditionTime: memory.protagonist.conditionTime, conditionFloor: memory.protagonist.conditionFloor });
   }
   if (npcsOn) {
-    const here = memory.state.location || '';
-    const locPath = memory.state.locationPath;
     const injured = memory.npcs.filter(n => oneLine(n.condition));
     const rank = (n: MemNpc): number => {
       if (n.important) return 0;
-      const p = classifyNpcPresence(n, memory.scenes, here, locPath);
-      return p === 'present' ? 1 : p === 'nearby' || staleLastSeenRelation(n, memory.scenes, here, locPath) ? 2 : -1;
+      const p = presence.classify(n);
+      return p === 'present' ? 1 : p === 'nearby' || presence.lastSeen(n) ? 2 : -1;
     };
     injured
       .map(n => ({ n, r: rank(n) }))
@@ -479,6 +477,8 @@ export interface NpcContextOptions {
   mentionText?: string;
   /** 本次状态块里有[伤势进展提醒]时,在[主要角色]标题里注明伤情按提醒处理 */
   injuryReminder?: boolean;
+  /** 按同一份场景和主角位置建好的在场判断;一次拼装里多处要判断在场时共用,缺省时自己建 */
+  presence?: ScenePresence;
 }
 
 /** NPC 名册分段注入:主要角色、NPC(在场与同区域)、不在场 NPC(分块)。 */
@@ -517,11 +517,12 @@ export function fmtNpcContextBlocks(npcs: MemNpc[], scenes: MemScene[], here: st
   const lastSeen: Array<{ n: MemNpc; rel: 'same' | 'near' }> = [];
   const absent: MemNpc[] = [];
   const seenRel = new Map<MemNpc, 'same' | 'near'>();
+  const presence = opts.presence ?? scenePresence(scenes, here, locationPath);
   for (const n of npcs) {
-    const rel = staleLastSeenRelation(n, scenes, here, locationPath);
+    const rel = presence.lastSeen(n);
     if (rel) seenRel.set(n, rel);
     if (n.important) { main.push(n); continue; } // 主要角色单列,不再进在场判定
-    const p = classifyNpcPresence(n, scenes, here, locationPath); // 与 NPC 页共用同一权威判定
+    const p = presence.classify(n); // 与 NPC 页共用同一权威判定
     if (p === 'present') present.push(n);
     else if (p === 'nearby') nearby.push(n);
     else if (rel) lastSeen.push({ n, rel });
@@ -683,11 +684,12 @@ export function fmtSecretContext(
   locationPath: string[] | undefined,
   focus: SceneFocus | null,
   userName: string,
+  presence: ScenePresence = scenePresence(scenes, here, locationPath),
 ): string {
   const open = secrets.filter(s => s.status === 'open' && s.unaware.length);
   if (!open.length) return '';
   const presentNpcs = new Set<string>();
-  for (const n of npcs) if (classifyNpcPresence(n, scenes, here, locationPath) === 'present') presentNpcs.add(n.name);
+  for (const n of npcs) if (presence.classify(n) === 'present') presentNpcs.add(n.name);
   for (const p of focus?.participants ?? []) if (p.trim()) presentNpcs.add(p.trim());
   const user = userName.trim();
   if (user) presentNpcs.delete(user);
@@ -761,10 +763,10 @@ export function buildTravelDraft(target: MemScene): string {
 }
 
 /** 正文注入了解清单的角色:主要角色在前,其后是在场角色,各按登场先后;与角色页的分组同一在场判定。 */
-export function knowledgeTargets(here: string, locationPath: string[] | undefined): string[] {
+export function knowledgeTargets(here: string, locationPath: string[] | undefined, presence: ScenePresence = scenePresence(memory.scenes, here, locationPath)): string[] {
   const byCreated = (a: MemNpc, b: MemNpc) => a.createdAt - b.createdAt;
   const mains = memory.npcs.filter(n => n.important).sort(byCreated);
-  const present = memory.npcs.filter(n => !n.important && classifyNpcPresence(n, memory.scenes, here, locationPath) === 'present').sort(byCreated);
+  const present = memory.npcs.filter(n => !n.important && presence.classify(n) === 'present').sort(byCreated);
   return [...mains, ...present].map(n => n.name);
 }
 
@@ -819,6 +821,8 @@ export function buildStateInjectionText(): string {
 
   const here = memory.state.location || '';
   const locPath = memory.state.locationPath;
+  // 伤势提醒、名册、信息差、了解清单都要逐个角色判断在场:共用一份,场景树只整理一次(逐个角色各扫一遍全部地点时,这是长聊天上注入里最重的一项)
+  const presence = scenePresence(memory.scenes, here, locPath);
   // 场景树:当前地点 + 祖先链(详细)在这里;其他地点(仅名称)放到状态块后部,作为单独的预算单元。
   // 祖先链同时用于物品/NPC 可达判定。
   const sceneUnits = scenesOn ? fmtSceneUnits(memory.scenes, here, locPath) : { current: '', others: '' };
@@ -832,26 +836,26 @@ export function buildStateInjectionText(): string {
 
   // 伤势进展提醒:伤情记录满一天(没有故事时间时按回复楼层数)未更新,提醒正文模型在相关时按轻重体现进展;只提醒随正文发送的角色。
   // 先算出来:[主要角色]标题据此注明伤情按提醒处理。
-  const reminder = inj.injuryReminder ? buildInjuryReminder(inj.protagonist, npcsOn) : '';
+  const reminder = inj.injuryReminder ? buildInjuryReminder(inj.protagonist, npcsOn, presence) : '';
 
   // 人物分三段:主角(上方 [主角当前状态])、主要角色、NPC 名册。NPC 按在场分档压缩,但所有档均保留身体状态;
   // 不在场的 NPC 按块放到计划之后,预算紧张时先省略它们;近期正文提到的不在场角色排在最前。最终仍受原注入预算与开关约束。
   const npcBlocks = npcsOn
-    ? fmtNpcContextBlocks(memory.npcs, memory.scenes, here, locPath, memory.state.time, { mentionText: recentContextText(), injuryReminder: !!reminder })
+    ? fmtNpcContextBlocks(memory.npcs, memory.scenes, here, locPath, memory.state.time, { mentionText: recentContextText(), injuryReminder: !!reminder, presence })
     : null;
   if (npcBlocks?.main) st.push(npcBlocks.main);
   if (npcBlocks?.npc) st.push(npcBlocks.npc);
 
   // 信息差:依赖名册的在场判定,随名册开关;记录始终开启,这里只管注入
   if (npcsOn && inj.secrets) {
-    const secretBlock = fmtSecretContext(memory.secrets, memory.npcs, memory.scenes, here, locPath, memory.state.sceneFocus, getContext()?.name1 ?? '');
+    const secretBlock = fmtSecretContext(memory.secrets, memory.npcs, memory.scenes, here, locPath, memory.state.sceneFocus, getContext()?.name1 ?? '', presence);
     if (secretBlock) st.push(secretBlock);
   }
 
   // 了解清单:主要角色与在场角色,没有记录的也列出(「没记下的按不知道处理」才对其生效)。
   // 只看自己的开关,不依赖名册与场景信息:在场判定读的是记忆数据,不是注入文本。
   const knowledgeBlock = inj.knowledge
-    ? fmtKnowledgeInjection(memory.knowledge, knowledgeTargets(here, locPath), getContext()?.name1?.trim() || '主角')
+    ? fmtKnowledgeInjection(memory.knowledge, knowledgeTargets(here, locPath, presence), getContext()?.name1?.trim() || '主角')
     : '';
   if (knowledgeBlock) st.push(knowledgeBlock);
 

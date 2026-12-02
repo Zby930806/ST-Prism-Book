@@ -12,6 +12,7 @@ import * as service from './service';
 import * as store from './store';
 import * as prompt from './prompt';
 import * as modelCatalog from './modelCatalog';
+import * as customRequest from '@/api/customRequest';
 import { getContext } from '@/st/context';
 import type { STContext } from '@/st/context';
 import { loadNotes, notesState, NOTES_DATA_KEY } from './store';
@@ -41,6 +42,9 @@ const dependencies: Record<string, unknown> = {
   '@/st/toast': { toast: () => {} },
   '@/components/Icon.vue': { default: { render: () => null } },
   '@/components/PageHeader.vue': { default: { render: () => null } },
+  // API 表单里的自定义请求头、请求体：本测试不涉及，输入区用空组件占位，保存前的检查用真实函数。
+  '@/components/CustomRequestFields.vue': { default: { render: () => null } },
+  '@/api/customRequest': customRequest,
 };
 const compiled: { default?: Component } = {};
 new Function('require', 'exports', outputText)((name: string) => {

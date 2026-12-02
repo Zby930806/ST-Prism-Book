@@ -8,10 +8,12 @@
  * 密钥：导出时递归去掉字段名为 key（各渠道和向量端点的 API 密钥）以及 apiKey、api_key、secret、token、
  * password 的字段。只按确切字段名判断，keepRecent、keywordRoute、maxTokens 这类普通设置不受影响；
  * 变量模板是用户自己写的内容，里面的同名字段原样保留。
+ * 自定义请求头（customHeaders）里可能写着密钥，和密钥一样去掉；自定义请求体（customBody）是模型参数，照常导出。
  *
  * 导入：先校验格式与版本，再逐项与本机对比，列出会改哪些内容，用户确认后通过各模块现有的保存函数落盘。
  * - 文件里的密钥为空时，只有实际使用的地址与本机是同一个服务器（协议、主机、端口相同）才保留本机的密钥；
  *   地址换了服务器时清空密钥并列入「需要填写密钥」，免得导入别人的文件后把本机密钥发到对方的地址。
+ *   渠道和札记、规划、世界书专用 API 的自定义请求头按同一条规则保留或清空。
  *   向量的 Rerank、Query 重写留空地址或密钥时沿用 Embedding 的，按沿用后的地址比较。
  * - API 渠道按 id 合并：同 id 的更新（密钥按上一条决定），新的追加，本机另有的保留；不删除渠道。
  *   这份渠道与同源插件共用，确认框里写明它们也会看到变化。
@@ -32,12 +34,12 @@ import { PLUGIN_VERSION } from '@/version';
 
 export const BACKUP_FORMAT = 'prism-book-settings';
 export const BACKUP_VERSION = 1;
-export const BACKUP_NOTE = '已去掉密钥：导出时去掉了各渠道和向量端点的 API 密钥（key 字段）。导入时，地址与本机是同一个服务器的保留本机已填写的密钥；地址换了服务器的和新增的渠道需要重新填写密钥。';
+export const BACKUP_NOTE = '已去掉密钥：导出时去掉了各渠道和向量端点的 API 密钥（key 字段），以及各 API 的自定义请求头（customHeaders 字段，里面可能写着密钥）。导入时，地址与本机是同一个服务器的保留本机已填写的密钥和自定义请求头；地址换了服务器的和新增的渠道需要重新填写。';
 /** 导入文件的大小上限（设置备份通常只有几十 KB）。 */
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
-/** 存密钥的确切字段名。 */
-export const SECRET_FIELD_NAMES: ReadonlySet<string> = new Set(['key', 'apiKey', 'api_key', 'secret', 'token', 'password']);
+/** 存密钥的确切字段名。customHeaders 是 API 设置里的自定义请求头，用户可能把密钥写在里面。 */
+export const SECRET_FIELD_NAMES: ReadonlySet<string> = new Set(['key', 'apiKey', 'api_key', 'secret', 'token', 'password', 'customHeaders']);
 /** 用户自己写的内容：里面的同名字段是数据，不是密钥。 */
 const USER_CONTENT_PATHS: ReadonlySet<string> = new Set([`${SETTINGS_KEY}.varsGlobalTemplate`, `${SETTINGS_KEY}.varsTemplateByChar`]);
 
@@ -206,17 +208,22 @@ function stable(value: unknown): string {
 const channelName = (c: Rec) => (filled(c.name) ? c.name.trim() : '未命名渠道');
 const addressChanged = (from: unknown, to: unknown) => `地址由 ${displayUrl(text(from))} 改为 ${displayUrl(text(to))}`;
 
-/** 地址换了服务器、没有保留本机密钥的一项。 */
+/** 地址换了服务器、没有保留本机密钥（或自定义请求头）的一项。 */
 export interface DroppedKey {
   /** 渠道名 */
   name: string;
   from: string;
   to: string;
+  /** 没有保留的是什么：密钥、自定义请求头，或两样都是 */
+  lost: string;
+  /** 密钥是否在其中（只丢了自定义请求头时不列入「需要填写密钥」） */
+  key: boolean;
 }
 
 /**
  * 渠道按 id 合并：同 id 的更新，新的追加，本机另有的保留。
  * 文件密钥为空时，只有合并后的地址与本机是同一个服务器才保留本机密钥，否则清空并记进 droppedKeys。
+ * 自定义请求头同样处理（导出时和密钥一样被去掉了）。
  */
 export function mergeChannels(local: Rec[], incoming: unknown[]): { channels: Rec[]; added: string[]; updated: string[]; keptLocal: number; needKey: string[]; droppedKeys: DroppedKey[] } {
   const channels = local.map(c => ({ ...c }));
@@ -234,13 +241,22 @@ export function mergeChannels(local: Rec[], incoming: unknown[]): { channels: Re
       const existing = channels[at];
       const incomingChannel = clone(raw);
       const url = typeof incomingChannel.url === 'string' ? incomingChannel.url : existing.url;
+      const moved = !sameOrigin(text(existing.url), text(url));
+      const lost: string[] = [];
       let key: unknown = existing.key ?? '';
       if (filled(raw.key)) key = raw.key;
-      else if (filled(existing.key) && !sameOrigin(text(existing.url), text(url))) {
+      else if (filled(existing.key) && moved) {
         key = '';
-        droppedKeys.push({ name: channelName({ ...existing, ...incomingChannel }), from: text(existing.url), to: text(url) });
+        lost.push('密钥');
       }
-      const merged = { ...existing, ...incomingChannel, key };
+      let customHeaders: unknown = existing.customHeaders ?? '';
+      if (filled(raw.customHeaders)) customHeaders = raw.customHeaders;
+      else if (filled(existing.customHeaders) && moved) {
+        customHeaders = '';
+        lost.push('自定义请求头');
+      }
+      if (lost.length) droppedKeys.push({ name: channelName({ ...existing, ...incomingChannel }), from: text(existing.url), to: text(url), lost: lost.join('和'), key: lost.includes('密钥') });
+      const merged = { ...existing, ...incomingChannel, key, customHeaders };
       if (stable(merged) !== stable(existing)) updated.push(channelName(merged));
       channels[at] = merged;
     } else {
@@ -348,8 +364,8 @@ function planApi(file: Rec, needKeys: string[]): { section: ImportSection | null
   }
   for (const name of merged.needKey) needKeys.push(`渠道「${name}」（设置 → 副 API）`);
   for (const d of merged.droppedKeys) {
-    lines.push(`渠道「${d.name}」的${addressChanged(d.from, d.to)}，导入后需要重新填写密钥。`);
-    needKeys.push(`渠道「${d.name}」（设置 → 副 API）`);
+    lines.push(`渠道「${d.name}」的${addressChanged(d.from, d.to)}，导入后需要重新填写${d.lost}。`);
+    if (d.key) needKeys.push(`渠道「${d.name}」（设置 → 副 API）`);
   }
 
   // 排除名单与清洗标签：只增加
@@ -429,19 +445,30 @@ export function planSettingsImport(backup: SettingsBackup, ext: Rec): ImportPlan
     const localChannel = isRecord(localRaw) && isRecord(localRaw.channel) ? localRaw.channel : null;
     const localKey = localChannel?.key;
     const usesOwnChannel = mod.key === NOTES_SETTINGS_KEY || value.apiMode === 'independent';
-    // 文件密钥为空时，只有地址还是本机那个服务器才保留本机密钥
-    let keyNote = '';
+    // 文件密钥为空时，只有地址还是本机那个服务器才保留本机密钥。
+    // 自定义请求头导出时和密钥一样去掉了，按同一条规则保留或清空。
+    const sameServer = sameOrigin(text(localChannel?.url), text(channel.url));
+    const kept: string[] = [];
+    const lost: string[] = [];
     if (!filled(channel.key)) {
       channel.key = '';
       if (filled(localKey)) {
-        if (sameOrigin(text(localChannel?.url), text(channel.url))) {
-          channel.key = localKey;
-          keyNote = '；地址与本机是同一个服务器，保留本机的密钥';
-        } else {
-          keyNote = `；API ${addressChanged(localChannel?.url, channel.url)}，本机的密钥没有保留${usesOwnChannel ? '，导入后需要重新填写' : ''}`;
-        }
+        if (sameServer) channel.key = localKey;
+        (sameServer ? kept : lost).push('密钥');
       }
     }
+    if (!filled(channel.customHeaders)) {
+      // 本机这项设置里还没有这个字段（旧版本保存的）时不添上，免得与本机比较时多出一处不同
+      delete channel.customHeaders;
+      if (localChannel && Object.prototype.hasOwnProperty.call(localChannel, 'customHeaders')) {
+        const localHeaders = localChannel.customHeaders;
+        channel.customHeaders = filled(localHeaders) && sameServer ? localHeaders : '';
+        if (filled(localHeaders)) (sameServer ? kept : lost).push('自定义请求头');
+      }
+    }
+    const keyNote = kept.length ? `；地址与本机是同一个服务器，保留本机的${kept.join('和')}`
+      : lost.length ? `；API ${addressChanged(localChannel?.url, channel.url)}，本机的${lost.join('和')}没有保留${usesOwnChannel ? '，导入后需要重新填写' : ''}`
+        : '';
     if (localRaw != null && stable(value) === stable(localRaw)) {
       sections.push({ id: mod.key, label: mod.label, status: 'same', lines: [] });
       continue;
@@ -472,7 +499,7 @@ export function describeImportPlan(plan: ImportPlan): string[] {
   if (plan.unknownKeys.length) lines.push(`当前版本不认识的设置（${plan.unknownKeys.join('、')}）：没有导入。`);
   const unchanged = plan.sections.filter(s => s.status === 'same').map(s => s.label);
   if (unchanged.length) lines.push(`与本机相同、不会改动：${unchanged.join('、')}。`);
-  lines.push('文件不含密钥：地址与本机是同一个服务器的，保留本机已填写的密钥；地址换了服务器的不保留，以免把本机密钥发到新的地址。');
+  lines.push('文件不含密钥和自定义请求头：地址与本机是同一个服务器的，保留本机已填写的；地址换了服务器的不保留，以免把本机密钥发到新的地址。');
   if (plan.needKeys.length) lines.push(`导入后可能需要填写密钥：${plan.needKeys.join('、')}（不需要密钥的接口可以忽略）。`);
   return lines;
 }

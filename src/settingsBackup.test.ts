@@ -309,3 +309,124 @@ describe('导入：合并与保存', () => {
     expect(settings.apiSettings.keepRecent).toBe(9);
   });
 });
+
+describe('自定义请求头、请求体', () => {
+  /** 本机的渠道和札记都填了自定义请求头、请求体；规划的两项是空的。 */
+  function withCustom(defaults: Rec): Rec {
+    const e = localExt(defaults);
+    Object.assign(e.baibai_book.channels[0], { customHeaders: 'x-api-key: LOCAL-SECRET-A', customBody: 'top_p: 0.9' });
+    e.baibai_api_channels.channels = clone(e.baibai_book.channels);
+    Object.assign(e.prism_book_notes_settings.channel, { customHeaders: 'X-Notes: LOCAL-SECRET-N', customBody: 'enable_thinking: false' });
+    Object.assign(e.prism_book_outline_settings.channel, { customHeaders: '', customBody: '' });
+    return e;
+  }
+
+  it('导出时自定义请求头和密钥一样去掉，自定义请求体照常导出', async () => {
+    const { ext, backup } = await setup(withCustom);
+    const file = backup.buildSettingsBackup(ext);
+    expect(JSON.stringify(file)).not.toContain('LOCAL-SECRET');
+    for (const exported of [(file.settings.baibai_book as Rec).channels[0], (file.settings.baibai_api_channels as Rec).channels[0]]) {
+      expect(exported).not.toHaveProperty('customHeaders');
+      expect(exported.customBody).toBe('top_p: 0.9');
+    }
+    const notesChannel = (file.settings.prism_book_notes_settings as Rec).channel;
+    expect(notesChannel).not.toHaveProperty('customHeaders');
+    expect(notesChannel.customBody).toBe('enable_thinking: false');
+    expect((file.settings.prism_book_outline_settings as Rec).channel).not.toHaveProperty('customHeaders');
+    // 比没有填自定义请求头时多去掉三处：主设置里的渠道、共享渠道、札记；规划的是空的，不计
+    expect(file.removedSecretFields).toBe(9);
+    expect(file.note).toContain('以及各 API 的自定义请求头（customHeaders 字段，里面可能写着密钥）');
+    // 本机设置没有被改动
+    expect(ext.baibai_book.channels[0].customHeaders).toBe('x-api-key: LOCAL-SECRET-A');
+  });
+
+  it('导出后原样导入：没有需要改的内容', async () => {
+    const { ext, backup } = await setup(withCustom);
+    const plan = backup.planSettingsImport(backup.buildSettingsBackup(ext), ext);
+    expect(plan.sections.map(s => s.status)).toEqual(['same', 'same', 'same']);
+    expect(plan.hasChanges).toBe(false);
+    expect(backup.describeImportPlan(plan).join('\n')).toContain('文件不含密钥和自定义请求头：地址与本机是同一个服务器的，保留本机已填写的');
+  });
+
+  it('地址还是同一个服务器：保留本机的自定义请求头；自定义请求体按文件里的', async () => {
+    const { ext, settings, notes, backup } = await setup(withCustom);
+    const file = backup.buildSettingsBackup(ext);
+    const main = file.settings.baibai_book as Rec;
+    main.channels[0].customBody = 'top_p: 0.5';
+    (file.settings.baibai_api_channels as Rec).channels = clone(main.channels);
+    (file.settings.prism_book_notes_settings as Rec).channel.customBody = 'enable_thinking: true';
+    const plan = backup.planSettingsImport(file, ext);
+    const lines = backup.describeImportPlan(plan).join('\n');
+    expect(lines).toContain('API 渠道：更新 1 个「摘要渠道」。');
+    expect(lines).toContain('札记设置：改用文件中的设置（API 地址、模型和各项选项）；地址与本机是同一个服务器，保留本机的密钥和自定义请求头。');
+    expect(lines).not.toContain('重新填写');
+    expect(plan.needKeys).toEqual([]);
+    expect(backup.applySettingsImport(plan).failed).toEqual([]);
+    expect(settings.apiSettings.channels[0]).toMatchObject({ key: 'sk-a-LOCAL', customHeaders: 'x-api-key: LOCAL-SECRET-A', customBody: 'top_p: 0.5' });
+    expect(notes.notesSettings.channel).toMatchObject({ key: 'sk-notes-LOCAL', customHeaders: 'X-Notes: LOCAL-SECRET-N', customBody: 'enable_thinking: true' });
+    await nextTick();
+    expect(ext.baibai_api_channels.channels[0]).toMatchObject({ customHeaders: 'x-api-key: LOCAL-SECRET-A', customBody: 'top_p: 0.5' });
+  });
+
+  it('地址换了服务器：自定义请求头和密钥一起不保留，确认框写明', async () => {
+    const { ext, settings, notes, backup } = await setup(withCustom);
+    const file = backup.buildSettingsBackup(ext);
+    const main = file.settings.baibai_book as Rec;
+    main.channels = [{ ...main.channels[0], url: 'https://other.example/v1' }];
+    (file.settings.baibai_api_channels as Rec).channels = clone(main.channels);
+    (file.settings.prism_book_notes_settings as Rec).channel.url = 'https://evil.example/v1';
+    const plan = backup.planSettingsImport(file, ext);
+    const lines = backup.describeImportPlan(plan).join('\n');
+    expect(lines).toContain('渠道「摘要渠道」的地址由 https://ch-a.example/v1 改为 https://other.example/v1，导入后需要重新填写密钥和自定义请求头。');
+    expect(lines).toContain('札记设置：改用文件中的设置（API 地址、模型和各项选项）；API 地址由 https://notes.example/v1 改为 https://evil.example/v1，本机的密钥和自定义请求头没有保留，导入后需要重新填写。');
+    expect(lines).not.toContain('LOCAL-SECRET');
+    expect(plan.needKeys).toEqual(['渠道「摘要渠道」（设置 → 副 API）', '札记的 API 密钥（札记页 → 独立 API 设置）']);
+    backup.applySettingsImport(plan);
+    expect(settings.apiSettings.channels[0]).toMatchObject({ url: 'https://other.example/v1', key: '', customHeaders: '', customBody: 'top_p: 0.9' });
+    expect(notes.notesSettings.channel).toMatchObject({ url: 'https://evil.example/v1', key: '', customHeaders: '', customBody: 'enable_thinking: false' });
+    expect(JSON.stringify(ext.prism_book_notes_settings)).not.toContain('LOCAL-SECRET');
+  });
+
+  it('本机没填密钥、只靠自定义请求头的渠道换了服务器：只说明自定义请求头没有保留，不列进「需要填写密钥」', async () => {
+    const { ext, settings, backup } = await setup(d => {
+      const e = withCustom(d);
+      e.baibai_book.channels[0].key = '';
+      e.baibai_api_channels.channels = clone(e.baibai_book.channels);
+      return e;
+    });
+    const file = backup.buildSettingsBackup(ext);
+    const main = file.settings.baibai_book as Rec;
+    main.channels = [{ ...main.channels[0], url: 'https://other.example/v1' }];
+    (file.settings.baibai_api_channels as Rec).channels = clone(main.channels);
+    const plan = backup.planSettingsImport(file, ext);
+    expect(backup.describeImportPlan(plan).join('\n')).toContain('渠道「摘要渠道」的地址由 https://ch-a.example/v1 改为 https://other.example/v1，导入后需要重新填写自定义请求头。');
+    expect(plan.needKeys).toEqual([]);
+    backup.applySettingsImport(plan);
+    expect(settings.apiSettings.channels[0]).toMatchObject({ key: '', customHeaders: '' });
+  });
+
+  it('文件里写着自定义请求头（手工改过的文件）时按文件的；没有这两项的旧备份不动本机渠道已填的', async () => {
+    const { ext, settings, backup } = await setup(withCustom);
+    const file = backup.buildSettingsBackup(ext);
+    const main = file.settings.baibai_book as Rec;
+    main.channels = [{ ...main.channels[0], customHeaders: 'X-From: file' }];
+    (file.settings.baibai_api_channels as Rec).channels = clone(main.channels);
+    backup.applySettingsImport(backup.planSettingsImport(file, ext));
+    expect(settings.apiSettings.channels[0].customHeaders).toBe('X-From: file');
+
+    const old = backup.buildSettingsBackup(ext);
+    const oldMain = old.settings.baibai_book as Rec;
+    delete oldMain.channels[0].customBody;
+    oldMain.channels[0].name = '旧备份里的名字';
+    (old.settings.baibai_api_channels as Rec).channels = clone(oldMain.channels);
+    backup.applySettingsImport(backup.planSettingsImport(old, ext));
+    expect(settings.apiSettings.channels[0]).toMatchObject({ name: '旧备份里的名字', customHeaders: 'X-From: file', customBody: 'top_p: 0.9' });
+  });
+
+  it('本机的札记设置是旧版本保存的（还没有这两项）：原样导入仍算没有改动', async () => {
+    const { ext, backup } = await setup(localExt);
+    expect(ext.prism_book_notes_settings.channel).not.toHaveProperty('customHeaders');
+    const plan = backup.planSettingsImport(backup.buildSettingsBackup(ext), ext);
+    expect(plan.sections.map(s => s.status)).toEqual(['same', 'same', 'same']);
+  });
+});

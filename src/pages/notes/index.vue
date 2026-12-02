@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import CustomRequestFields from '@/components/CustomRequestFields.vue';
 import Icon from '@/components/Icon.vue';
 import PageHeader from '@/components/PageHeader.vue';
 import { notesSettings, saveNotesSettings, settingsIssue, NOTES_MEMORY_CHARS_BOUNDS } from '@/notes/settings';
@@ -12,6 +13,7 @@ import {
 import type { NoteRecord, NoteDecision } from '@/notes/types';
 import { ORIGINAL_NOTES_PROMPT, TIDY_NOTES_PROMPT } from '@/notes/prompt';
 import { useNotesModelCatalog } from '@/notes/modelCatalog';
+import { customRequestIssue } from '@/api/customRequest';
 import { getContext } from '@/st/context';
 import { pageFocus, takePageFocus } from '@/state/pageFocus';
 import { toast } from '@/st/toast';
@@ -201,7 +203,7 @@ function channelIssue(channel: typeof apiDraft): string {
   if (!Number.isFinite(channel.temperature) || channel.temperature < 0 || channel.temperature > 2) return '温度要在 0–2 之间。';
   if (!Number.isSafeInteger(channel.maxTokens) || channel.maxTokens < 256 || channel.maxTokens > 65535) return '最大输出要是 256–65535 之间的整数。';
   if (!Number.isSafeInteger(channel.timeoutSec) || channel.timeoutSec < 10 || channel.timeoutSec > 600) return '超时要是 10–600 之间的整数（秒）。';
-  return '';
+  return customRequestIssue(channel);
 }
 const configurationIssue = computed(() => channelIssue(notesSettings.channel));
 const canGenerate = computed(() => notesSettings.enabled && !configurationIssue.value && !locked.value);
@@ -456,7 +458,7 @@ function importNotes() {
 
     <footer class="notes-footer" aria-label="札记设置">
       <details ref="apiPanel" class="bbs-disclosure" :open="apiOpen" @toggle="apiOpen = ($event.target as HTMLDetailsElement).open">
-        <summary>独立 API 设置 <span class="bbs-disclosure-meta">{{ configurationIssue ? '未填写完整' : notesSettings.channel.model }}</span></summary>
+        <summary>独立 API 设置 <span class="bbs-disclosure-meta">{{ configurationIssue ? (notesSettings.channel.url.trim() && notesSettings.channel.model.trim() ? '设置有误' : '未填写完整') : notesSettings.channel.model }}</span></summary>
         <p class="bbs-field-hint">札记只用这里填的 API（OpenAI 兼容接口），不会借用正文或摘要的；创作规划默认也用它。密钥保存在酒馆的扩展设置（settings.json）中，分享 settings.json 或截图前需删除或遮盖；用「设置备份」导出的文件已去掉密钥。</p>
         <form class="notes-form" @submit.prevent="saveApi" @input="apiDirty = true">
           <fieldset :disabled="locked">
@@ -490,6 +492,7 @@ function importNotes() {
             </div>
             <p class="bbs-field-hint">单次生成的最大输出长度，默认 8000，思考型模型的思考过程计入其中。札记经常被截断时调大；超过模型上限时服务商会报错，需按提示调小。</p>
             <label class="notes-switch-row"><span><strong>流式输出</strong><small>边写边显示；接口不支持时关掉。</small></span><input v-model="apiDraft.stream" type="checkbox" class="bbs-switch" aria-label="札记独立 API 流式输出" /></label>
+            <CustomRequestFields v-model:headers="apiDraft.customHeaders" v-model:body="apiDraft.customBody" :disabled="locked" />
             <button type="submit" class="bbs-btn bbs-btn-primary notes-save"><Icon name="check" />保存</button>
           </fieldset>
         </form>

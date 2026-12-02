@@ -5,15 +5,17 @@
  */
 import BbsSelect from '@/components/BbsSelect.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import CustomRequestFields from '@/components/CustomRequestFields.vue';
 import Icon from '@/components/Icon.vue';
 import IconButton from '@/components/IconButton.vue';
 import ModalShell from '@/components/ModalShell.vue';
 import { fetchModels, testChannel } from '@/api/client';
+import { customRequestIssue } from '@/api/customRequest';
 import { describeFailure } from '@/api/errors';
 import {
   API_KEY_STORAGE_NOTE, apiSettings, newChannel, normalizeChannelMaxTokens, normalizeChannelTemperature, normalizeChannelTimeoutSec, type ApiChannel,
 } from '@/api/settings';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import ModelCombo from '../ModelCombo.vue';
 import { TONE_CLASS, type Notice } from '../notice';
 
@@ -42,6 +44,9 @@ function cloneChannel(ch: ApiChannel): ApiChannel {
 }
 // 密钥默认隐藏;每次打开/关闭弹窗都复位,避免密钥意外保持明文
 const showKey = ref(false);
+// 点「完成」时自定义请求头、请求体填写有误:不关窗、不保存,在窗口里说明;改了这两项或重新打开窗口后清掉
+const saveIssue = ref('');
+watch(() => [editingChannel.value?.customHeaders, editingChannel.value?.customBody], () => { saveIssue.value = ''; });
 
 // 排除参数:内部存 string[],编辑时用逗号分隔的单行文本承载,读/写两向转换。
 const excludeParamsText = computed<string>({
@@ -58,6 +63,7 @@ const excludeParamsText = computed<string>({
 
 function openNew() {
   showKey.value = false;
+  saveIssue.value = '';
   editingId.value = null; // null = 新建,完成时 push
   editingChannel.value = newChannel(); // 草稿,尚未进 apiSettings
 }
@@ -65,12 +71,14 @@ function openExisting(id: string) {
   const src = apiSettings.channels.find(c => c.id === id);
   if (!src) return;
   showKey.value = false;
+  saveIssue.value = '';
   editingId.value = id;
   editingChannel.value = cloneChannel(src); // 编辑草稿副本,不动真身
 }
 /** 取消(× / 点遮罩):丢弃草稿,不写回 apiSettings(无论新建还是编辑,改动都作废)。 */
 function closeChannel() {
   showKey.value = false;
+  saveIssue.value = '';
   editingId.value = null;
   editingChannel.value = null;
 }
@@ -78,6 +86,14 @@ function closeChannel() {
 function confirmChannel() {
   const draft = editingChannel.value;
   if (draft) {
+    // 自定义请求头、请求体读不出来时不保存:带着它发请求只会每次都报错
+    const issue = customRequestIssue(draft);
+    if (issue) {
+      saveIssue.value = `没有保存。${issue}`;
+      return;
+    }
+    draft.customHeaders = (draft.customHeaders ?? '').trim();
+    draft.customBody = (draft.customBody ?? '').trim();
     // 数字框清空时 v-model.number 留下空串:温度回到 1.0(并限在 0–2)、最大输出回到 65535、超时回到 180 秒,
     // 与载入设置时的规整相同,免得把空串发给服务商。
     draft.temperature = normalizeChannelTemperature(draft.temperature);
@@ -242,6 +258,8 @@ defineExpose({ openNew, openExisting });
         />
         <span class="bbs-field-hint">发送请求前从中删除这些参数，用于不接受某些参数的接口。留空则不删除。</span>
       </label>
+      <CustomRequestFields v-model:headers="editingChannel.customHeaders" v-model:body="editingChannel.customBody" />
+      <p v-if="saveIssue" class="bbs-callout is-danger bbs-channel-test" role="alert">{{ saveIssue }}</p>
       <div v-if="testing[editingChannel.id]" class="bbs-callout bbs-channel-test" :class="TONE_CLASS[testing[editingChannel.id].tone]" role="status">
         <p>{{ testing[editingChannel.id].text }}</p>
         <details v-if="testing[editingChannel.id].detail"><summary>技术细节</summary><p>{{ testing[editingChannel.id].detail }}</p></details>

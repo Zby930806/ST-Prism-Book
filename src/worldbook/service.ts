@@ -9,6 +9,7 @@ import { requestCompletion } from '@/api/client';
 import { ApiError, apiFailure, describeFailure, looksLikeUnfinishedJson } from '@/api/errors';
 import { engineActiveHere } from '@/api/settings';
 import { getContext, type STContext } from '@/st/context';
+import { ReplyEndTracker } from '@/st/replyEnd';
 import { toast } from '@/st/toast';
 import { sendsContentBoundary } from '@/memory/prompts';
 import { messageHash } from '@/notes/source';
@@ -41,7 +42,9 @@ export const worldbookRun = reactive({
 
 let controller: AbortController | undefined;
 let runId = 0;
-let generationBusy = false, autoAllowed = false, rendered = false;
+let generationBusy = false;
+/** 正文生成的收尾：「回复已渲染」「生成结束」两个事件谁先到都认（流式、非流式先后相反），一次生成只算一次。 */
+const replyEnd = new ReplyEndTracker();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let unbind: (() => void) | undefined;
 /** 自动建议失败时的 AI 楼层总数；再新增 interval 个 AI 楼层前不再自动运行。 */
@@ -225,20 +228,16 @@ export function bindWorldbookLifecycle(): void {
   const on = (name: string, fn: (...args: any[]) => void) => { const event = ctx.eventTypes?.[name]; if (event) { ctx.eventSource.on(event, fn); handlers.push([event, fn]); } };
   const clearTimer = () => { if (timer) clearTimeout(timer); timer = undefined; };
   on('CHAT_CHANGED', () => {
-    clearTimer(); cancelSuggestions(); generationBusy = false; autoAllowed = false; rendered = false; autoFailure = null;
+    clearTimer(); cancelSuggestions(); generationBusy = false; replyEnd.reset(); autoFailure = null;
     Object.assign(worldbookRun, { storyBusy: false, status: '', error: '', errorDetail: '', autoNote: '', lastStats: null, lastDropped: [] });
     loadWorldbookData(); void refreshWorldHost();
   });
   on('GENERATION_STARTED', (type: unknown, _options: unknown, dryRun?: boolean) => {
-    if (dryRun || type === 'quiet' || type === 'impersonate') return;
-    clearTimer(); generationBusy = true; worldbookRun.storyBusy = true; rendered = false;
-    autoAllowed = type == null || ['normal', 'regenerate', 'swipe', 'continue'].includes(String(type));
+    if (!replyEnd.start(type, dryRun)) return;
+    clearTimer(); generationBusy = true; worldbookRun.storyBusy = true;
   });
-  on('CHARACTER_MESSAGE_RENDERED', (_floor: unknown, type: unknown) => { if (autoAllowed && type !== 'quiet' && type !== 'impersonate' && type !== 'first_message') rendered = true; });
-  on('GENERATION_STOPPED', () => { clearTimer(); generationBusy = false; worldbookRun.storyBusy = false; autoAllowed = false; rendered = false; });
-  on('GENERATION_ENDED', () => {
-    const eligible = autoAllowed && rendered; autoAllowed = false; rendered = false; generationBusy = false; worldbookRun.storyBusy = false;
-    if (!eligible || !worldbookSettings.auto.enabled) return;
+  const scheduleAuto = () => {
+    if (!worldbookSettings.auto.enabled) return;
     const source = getContext(); if (!source) return;
     const chatId = source.getCurrentChatId(), count = source.chat.length;
     clearTimer();
@@ -247,12 +246,18 @@ export function bindWorldbookLifecycle(): void {
       const now = getContext();
       if (now && now.chat === source.chat && now.getCurrentChatId() === chatId && now.chat.length === count) void maybeAutoSuggest();
     }, 800);
+  };
+  on('CHARACTER_MESSAGE_RENDERED', (floor: unknown, type: unknown) => { if (replyEnd.render(floor, type)) scheduleAuto(); });
+  on('GENERATION_STOPPED', () => { clearTimer(); generationBusy = false; worldbookRun.storyBusy = false; replyEnd.reset(); });
+  on('GENERATION_ENDED', () => {
+    generationBusy = false; worldbookRun.storyBusy = false;
+    if (replyEnd.end()) scheduleAuto();
   });
   for (const event of ['MESSAGE_EDITED', 'MESSAGE_UPDATED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_SENT', 'MESSAGE_RECEIVED']) on(event, () => { worldbookState.revision++; });
   on('WORLDINFO_UPDATED', () => { worldHost.revision++; });
   on('WORLDINFO_SETTINGS_UPDATED', () => { void refreshWorldHost(); });
   unbind = () => {
-    clearTimer(); cancelSuggestions();
+    clearTimer(); cancelSuggestions(); replyEnd.reset();
     for (const [event, fn] of handlers) ctx.eventSource.off?.(event, fn);
   };
   if (typeof window !== 'undefined') window.addEventListener('pagehide', unbindWorldbookLifecycle, { once: true });

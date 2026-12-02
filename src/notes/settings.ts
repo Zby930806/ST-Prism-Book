@@ -9,7 +9,7 @@ export const NOTES_MAX_TOKENS_LIMIT = 65535;
 /** 旧版保存设置时没有记下默认值，那时的默认是 3000。 */
 const LEGACY_DEFAULT_MAX_TOKENS = 3000;
 const defaults = (): NotesSettings => ({ enabled: false, autoGenerate: false, injectConfirmed: false, showInChat: true, recentFloors: 8, memoryChars: 12000,
-  channel: { id: 'prism-notes-independent', name: '双子札记独立 API', url: '', key: '', model: '', temperature: 0.8, maxTokens: NOTES_DEFAULT_MAX_TOKENS, timeoutSec: 180, stream: true, prefill: false, excludeParams: [], reasoningEffort: '' } });
+  channel: { id: 'prism-notes-independent', name: '双子札记独立 API', url: '', key: '', model: '', temperature: 0.8, maxTokens: NOTES_DEFAULT_MAX_TOKENS, timeoutSec: 180, stream: true, prefill: false, excludeParams: [], reasoningEffort: '', customHeaders: '', customBody: '' } });
 export const notesSettings = reactive<NotesSettings>(defaults());
 let protectedSettings = false;
 const bounded = (v: unknown, fallback: number, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
@@ -23,7 +23,9 @@ function normalize(value: Partial<NotesSettings>): NotesSettings {
     showInChat: value.showInChat !== false,
     recentFloors: Math.floor(bounded(value.recentFloors,8,1,40)), memoryChars: memoryChars(value.memoryChars),
     channel: { ...d.channel, url: typeof c.url === 'string' ? c.url.trim() : '', key: typeof c.key === 'string' ? c.key : '', model: typeof c.model === 'string' ? c.model.trim() : '',
-      temperature: bounded(c.temperature,.8,0,2), maxTokens: Math.floor(bounded(c.maxTokens,NOTES_DEFAULT_MAX_TOKENS,256,NOTES_MAX_TOKENS_LIMIT)), timeoutSec: Math.floor(bounded(c.timeoutSec,180,10,600)), stream: c.stream !== false } };
+      temperature: bounded(c.temperature,.8,0,2), maxTokens: Math.floor(bounded(c.maxTokens,NOTES_DEFAULT_MAX_TOKENS,256,NOTES_MAX_TOKENS_LIMIT)), timeoutSec: Math.floor(bounded(c.timeoutSec,180,10,600)), stream: c.stream !== false,
+      // 自定义请求头、请求体：旧设置没有这两项时为空，不加请求头、不改请求体
+      customHeaders: typeof c.customHeaders === 'string' ? c.customHeaders.trim() : '', customBody: typeof c.customBody === 'string' ? c.customBody.trim() : '' } };
 }
 export function hydrateNotesSettings(): void {
   settingsIssue.value = ''; protectedSettings = false; Object.assign(notesSettings, defaults());

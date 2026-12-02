@@ -178,6 +178,52 @@ describe('札记模型列表：草稿隔离与只读行为', () => {
   });
 });
 
+describe('札记模型列表：自定义请求头', () => {
+  function setupWithHeaders(customHeaders: string) {
+    const source = reactive({ url: 'https://notes.example/v1', key: secret, timeoutSec: 17, name: '双子札记独立 API', customHeaders, model: 'keep-current-model' });
+    const scope = effectScope();
+    scopes.push(scope);
+    return { source, catalog: scope.run(() => useNotesModelCatalog(source))! };
+  }
+
+  it('草稿里正在填的自定义请求头和 API 名称随拉取一起交给 fetchModels，不用先保存', async () => {
+    fetchModelsMock.mockResolvedValue(['m']);
+    const { catalog } = setupWithHeaders('X-Title: MyApp');
+    await catalog.pull();
+    expect(fetchModelsMock).toHaveBeenCalledExactlyOnceWith(
+      { url: 'https://notes.example/v1', key: secret, timeoutSec: 17, name: '双子札记独立 API', customHeaders: 'X-Title: MyApp' },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it('自定义请求头填写有误：照原话说明是哪一段、错在哪（说明由插件自己生成，不含上游内容）', async () => {
+    const { catalog } = setupWithHeaders('X-Title MyApp');
+    const real = await vi.importActual<typeof import('@/api/client')>('@/api/client');
+    fetchModelsMock.mockImplementation(real.fetchModels);
+    vi.mocked((await import('@/st/context')).getContext).mockReturnValue({ getRequestHeaders: () => ({}) } as never);
+    await catalog.pull();
+    expect(catalog.error.value).toBe('拉取模型列表失败：「双子札记独立 API」的自定义请求头填写有误。第 1 行没有写成「名称: 值」。请在该 API 的设置里改正后重试。也可以直接手动填写模型名。');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('改了自定义请求头：清掉旧列表、旧提示，进行中的请求作废', async () => {
+    const pending = deferred<string[]>();
+    fetchModelsMock.mockResolvedValueOnce(['old']).mockReturnValueOnce(pending.promise);
+    const { source, catalog } = setupWithHeaders('X-Title: A');
+    await catalog.pull();
+    expect(catalog.models.value).toEqual(['old']);
+    source.customHeaders = 'X-Title: B';
+    expect(state(catalog)).toEqual({ models: [], loading: false, message: '', error: '' });
+    const inFlight = catalog.pull();
+    const signal = fetchModelsMock.mock.calls[1][1]!.signal!;
+    source.customHeaders = 'X-Title: C';
+    expect(signal.aborted).toBe(true);
+    pending.resolve(['stale']);
+    await inFlight;
+    expect(catalog.models.value).toEqual([]);
+  });
+});
+
 describe('札记模型列表：取消及过期请求隔离', () => {
   it('连续重复点击只产生一个请求', async () => {
     const pending = deferred<string[]>();

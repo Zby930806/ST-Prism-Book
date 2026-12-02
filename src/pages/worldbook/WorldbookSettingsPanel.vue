@@ -2,8 +2,10 @@
 /** 世界书页底部设置：API、自动建议、修改权限、新条目默认值、读取范围。 */
 import { computed, nextTick, reactive, ref, watch } from 'vue';
 import BbsSelect from '@/components/BbsSelect.vue';
+import CustomRequestFields from '@/components/CustomRequestFields.vue';
 import Icon from '@/components/Icon.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
+import { customRequestIssue } from '@/api/customRequest';
 import type { ApiChannel } from '@/api/settings';
 import { notesSettings } from '@/notes/settings';
 import { useNotesModelCatalog } from '@/notes/modelCatalog';
@@ -63,7 +65,7 @@ function channelIssue(c: ApiChannel): string {
   if (!Number.isFinite(c.temperature) || c.temperature < 0 || c.temperature > 2) return '温度要在 0–2 之间。';
   if (!Number.isSafeInteger(c.maxTokens) || c.maxTokens < 256 || c.maxTokens > 65535) return '最大输出要是 256–65535 之间的整数。';
   if (!Number.isSafeInteger(c.timeoutSec) || c.timeoutSec < 10 || c.timeoutSec > 600) return '超时要是 10–600 之间的整数（秒）。';
-  return '';
+  return customRequestIssue(c);
 }
 function saveApi() {
   report('api');
@@ -203,6 +205,7 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
               <label class="wb-field">超时（秒）<input v-model.number="apiDraft.timeoutSec" class="bbs-input" type="number" min="10" max="600" step="1" inputmode="numeric" /></label>
             </div>
             <label class="wb-switch-row"><span><strong>流式输出</strong><small>接口不支持时关闭。</small></span><input v-model="apiDraft.stream" type="checkbox" class="bbs-switch" aria-label="世界书 API 流式输出" /></label>
+            <CustomRequestFields v-model:headers="apiDraft.customHeaders" v-model:body="apiDraft.customBody" :disabled="locked || protectedSettings" />
           </template>
           <button type="submit" class="bbs-btn bbs-btn-primary wb-save"><Icon name="check" />保存</button>
         </fieldset>

@@ -463,7 +463,7 @@ describe('v0.10 空路径实际保存与继承消费', () => {
     expect(injected.split('他处寄存物品')[0]).not.toContain('相机');
     expect(injected.split('他处寄存物品')[1]).toContain('相机');
     vi.spyOn(engine, 'resolveKeepStart').mockReturnValue(chat.length);
-    vi.spyOn(context, 'getDoNewChat').mockResolvedValue(async () => { ctx.chat = []; });
+    vi.spyOn(context, 'getDoNewChat').mockResolvedValue(async () => { ctx.chat = []; ctx.chatMetadata = {}; ctx.getCurrentChatId = () => 'rebuild-carried'; });
     expect(await createNewChatWithCarryover()).toBe(true);
     const carried = JSON.parse(saves.at(-1)!);
     expect(carried[0].extra.bbs_leaf.seed).toBe(true);
@@ -547,7 +547,7 @@ describe('v0.12 计划调整贯穿重建、注入与继承', () => {
     expect(buildStateInjectionText()).toContain('待供电恢复后另定日期');
     expect(buildStateInjectionText()).not.toContain('周四');
     vi.spyOn(engine,'resolveKeepStart').mockReturnValue(chat.length);
-    vi.spyOn(context,'getDoNewChat').mockResolvedValue(async () => {ctx.chat=[];});
+    vi.spyOn(context,'getDoNewChat').mockResolvedValue(async () => {ctx.chat=[]; ctx.chatMetadata={}; ctx.getCurrentChatId=()=>'rebuild-carried';});
     expect(await createNewChatWithCarryover()).toBe(true);
     const carried=deriveMemory(JSON.parse(saves.at(-1)!));
     expect(carried.plans).toHaveLength(1);

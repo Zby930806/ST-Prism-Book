@@ -53,7 +53,21 @@ export interface ApiChannel {
    * 跨插件:与柏宝绘/柏宝砚共享同一份渠道(baibai_api_channels),三家字段名一致。
    */
   reasoningEffort: string;
+  /**
+   * 自定义请求头:用户填的原文(每行一个「名称: 值」,或一个 JSON 对象),空串 = 不加。读法和限制见 api/customRequest.ts。
+   * 填了这一项或下面的自定义请求体,请求就和设了思考强度时一样改走 custom 源(见 api/client.ts 的 buildRequestBody)。
+   * 里面可能写着密钥,导出设置备份时和 key 一样去掉。
+   */
+  customHeaders?: string;
+  /** 自定义请求体:用户填的原文(每行一个「参数: 值」,或一个 JSON 对象),并进发给服务商的请求体;空串 = 不加。 */
+  customBody?: string;
 }
+
+/**
+ * 本插件独有的渠道字段:柏宝绘、柏宝砚和原版柏宝书不认识,它们保存共用渠道时会把这些键丢掉。
+ * 读共用渠道时,缺了这些键的渠道沿用本机已有的值(见 readSharedChannels)。
+ */
+const OWN_CHANNEL_FIELDS = ['prefill', 'customHeaders', 'customBody'] as const;
 
 export type TaskType = 'summary' | 'resummary';
 
@@ -909,6 +923,9 @@ function normalizeChannel(c: Partial<ApiChannel>): ApiChannel {
       : [],
     // 后加字段:老渠道无此键 → 空串(auto,不发参数),行为与加字段前完全一致
     reasoningEffort: typeof c.reasoningEffort === 'string' ? c.reasoningEffort.trim() : '',
+    // 后加字段:老渠道无这两个键 → 空串(不加请求头、不改请求体),请求与加字段前相同
+    customHeaders: typeof c.customHeaders === 'string' ? c.customHeaders.trim() : '',
+    customBody: typeof c.customBody === 'string' ? c.customBody.trim() : '',
   };
 }
 
@@ -982,17 +999,29 @@ function channelFingerprint(channels: ApiChannel[]): string {
   return JSON.stringify(channels);
 }
 
-function readSharedChannels(raw: unknown): SharedChannelsStore | null {
+/**
+ * 读共用渠道。mine 是本机现有的渠道(页面刚载入时是本插件自己那份镜像里的):
+ * 共用渠道里某个渠道缺了本插件独有的字段(是不认识这些字段的插件保存的),就沿用本机同 id 渠道的值;
+ * 键在、哪怕是空的,就按共用渠道里的来(是本插件保存的,可能是在别的设备上清空了)。
+ */
+function readSharedChannels(raw: unknown, mine: ApiChannel[]): SharedChannelsStore | null {
   if (!raw || typeof raw !== 'object') return null;
   const store = raw as Partial<SharedChannelsStore>;
   if (!Array.isArray(store.channels)) return null;
+  const local = new Map(mine.map(channel => [channel.id, channel]));
+  const keepOwnFields = (incoming: Partial<ApiChannel>): Partial<ApiChannel> => {
+    const known = incoming && typeof incoming === 'object' && typeof incoming.id === 'string' ? local.get(incoming.id) : undefined;
+    if (!known) return incoming;
+    const missing = OWN_CHANNEL_FIELDS.filter(field => !(field in incoming));
+    return missing.length ? { ...incoming, ...Object.fromEntries(missing.map(field => [field, known[field]])) } : incoming;
+  };
   return {
     schemaVersion: SHARED_CHANNELS_SCHEMA_VERSION,
     revision:
       typeof store.revision === 'number' && Number.isFinite(store.revision)
         ? Math.max(0, Math.floor(store.revision))
         : 0,
-    channels: store.channels.map(normalizeChannel),
+    channels: store.channels.map(channel => normalizeChannel(keepOwnFields(channel))),
   };
 }
 
@@ -1038,7 +1067,7 @@ function bindSharedChannelsListener(): void {
   sharedChannelsListenerBound = true;
   window.addEventListener(SHARED_CHANNELS_EVENT, () => {
     const ctx = getContext();
-    const store = readSharedChannels(ctx?.extensionSettings?.[SHARED_CHANNELS_KEY]);
+    const store = readSharedChannels(ctx?.extensionSettings?.[SHARED_CHANNELS_KEY], apiSettings.channels);
     if (store) applySharedChannels(store);
   });
 }
@@ -1046,7 +1075,7 @@ function bindSharedChannelsListener(): void {
 function hydrateSharedChannels(legacyChannels: ApiChannel[]): void {
   const ctx = getContext();
   if (!ctx?.extensionSettings) return;
-  const stored = readSharedChannels(ctx.extensionSettings[SHARED_CHANNELS_KEY]);
+  const stored = readSharedChannels(ctx.extensionSettings[SHARED_CHANNELS_KEY], apiSettings.channels);
   if (stored) {
     applySharedChannels(stored);
   } else {
@@ -1332,6 +1361,8 @@ export function newChannel(): ApiChannel {
     prefill: false,
     excludeParams: [],
     reasoningEffort: '',
+    customHeaders: '',
+    customBody: '',
   };
 }
 

@@ -2,6 +2,7 @@ import { reactive, watch } from 'vue';
 import { requestCompletion } from '@/api/client';
 import { describeFailure, partialReply, type ApiError } from '@/api/errors';
 import { getContext } from '@/st/context';
+import { ReplyEndTracker } from '@/st/replyEnd';
 import { engineActiveHere } from '@/api/settings';
 import { notesSettings, validateNotesChannel, settingsIssue } from './settings';
 import { loadNotes, notesState, addNote, activeDecisions, notesWriteIssue, sameNoteSource } from './store';
@@ -27,7 +28,9 @@ function cutNotice(error: ApiError): string {
 }
 let controller: AbortController | undefined, runId=0;
 let stillCurrent: (()=>boolean) | undefined;
-let generationBusy=false, autoAllowed=false, rendered=false, bound=false;
+let generationBusy=false, bound=false;
+/** 正文生成的收尾:「回复已渲染」「生成结束」两个事件谁先到都认(流式、非流式先后相反),一次生成只算一次。 */
+const replyEnd=new ReplyEndTracker();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let dispose: (()=>void) | undefined;
 export function cancelNotes(): void {
@@ -136,18 +139,21 @@ export function bindNotesLifecycle(): void {
   const handlers: Array<[string,(...args:any[])=>void]>=[];
   const on=(name:string,fn:(...args:any[])=>void)=>{const event=ctx.eventTypes[name]; if(event){ctx.eventSource.on(event,fn); handlers.push([event,fn]);}};
   const clearTimer=()=>{if(timer)clearTimeout(timer);timer=undefined;};
-  on('CHAT_CHANGED',()=>{clearTimer();cancelNotes();generationBusy=false;notesRun.storyBusy=false;autoAllowed=false;loadNotes();notesRun.status='';notesRun.error='';notesRun.errorDetail='';notesRun.floor=null;refreshNotesInjection();});
+  on('CHAT_CHANGED',()=>{clearTimer();cancelNotes();generationBusy=false;notesRun.storyBusy=false;replyEnd.reset();loadNotes();notesRun.status='';notesRun.error='';notesRun.errorDetail='';notesRun.floor=null;refreshNotesInjection();});
   on('GENERATION_STARTED',(type:unknown,_options:unknown,dryRun?:boolean)=>{
-    if (dryRun || type==='quiet' || type==='impersonate') return;
-    clearTimer();cancelNotes();generationBusy=true;notesRun.storyBusy=true;rendered=false;autoAllowed=type==null || ['normal','regenerate','swipe','continue'].includes(String(type));refreshNotesInjection();
+    if (!replyEnd.start(type,dryRun)) return;
+    clearTimer();cancelNotes();generationBusy=true;notesRun.storyBusy=true;refreshNotesInjection();
   });
-  on('CHARACTER_MESSAGE_RENDERED',(_floor:unknown,type:unknown)=>{if(autoAllowed && type!=='quiet' && type!=='impersonate' && type!=='first_message')rendered=true;});
-  on('GENERATION_STOPPED',()=>{clearTimer();generationBusy=false;notesRun.storyBusy=false;autoAllowed=false;rendered=false;});
-  on('GENERATION_ENDED',()=>{
-    const eligible=autoAllowed && rendered;autoAllowed=false;rendered=false;generationBusy=false;notesRun.storyBusy=false;
-    if (!eligible || !notesSettings.enabled || !notesSettings.autoGenerate || !engineActiveHere()) return;
+  const scheduleAuto=()=>{
+    if (!notesSettings.enabled || !notesSettings.autoGenerate || !engineActiveHere()) return;
     const source=getContext(); if(!source)return; const chatId=source.getCurrentChatId(), count=source.chat.length, hash=sourceHash(source,count-1);
     clearTimer(); timer=setTimeout(()=>{timer=undefined;if(notesSettings.enabled && notesSettings.autoGenerate && engineActiveHere() && sameChat(source) && getContext()?.getCurrentChatId()===chatId && source.chat.length===count && sourceHash(source,count-1)===hash)void generateNotes();},500);
+  };
+  on('CHARACTER_MESSAGE_RENDERED',(floor:unknown,type:unknown)=>{if(replyEnd.render(floor,type))scheduleAuto();});
+  on('GENERATION_STOPPED',()=>{clearTimer();generationBusy=false;notesRun.storyBusy=false;replyEnd.reset();});
+  on('GENERATION_ENDED',()=>{
+    generationBusy=false;notesRun.storyBusy=false;
+    if (replyEnd.end()) scheduleAuto();
   });
   for (const e of ['MESSAGE_EDITED','MESSAGE_UPDATED','MESSAGE_SWIPED','MESSAGE_DELETED','MESSAGE_SENT']) on(e,()=>{
     // 摘要附加托管旁注或隐藏旧楼，不应打断独立札记；真正来源变化才取消。
@@ -155,7 +161,7 @@ export function bindNotesLifecycle(): void {
     refreshNotesInjection();
   });
   const stop=watch(()=>[notesSettings.enabled,notesSettings.injectConfirmed,engineActiveHere(),notesState.revision],()=>{if(!notesSettings.enabled)cancelNotes();refreshNotesInjection();});
-  dispose=()=>{clearTimer();cancelNotes();stop();for(const [e,fn]of handlers)ctx.eventSource.off?.(e,fn);ctx.setExtensionPrompt?.(NOTES_INJECT_KEY,'',1,0,false,0);bound=false;};
+  dispose=()=>{clearTimer();cancelNotes();replyEnd.reset();stop();for(const [e,fn]of handlers)ctx.eventSource.off?.(e,fn);ctx.setExtensionPrompt?.(NOTES_INJECT_KEY,'',1,0,false,0);bound=false;};
   window.addEventListener('pagehide',unbindNotesLifecycle,{once:true});
 }
 export function unbindNotesLifecycle(): void {dispose?.();dispose=undefined;window.removeEventListener('pagehide',unbindNotesLifecycle);}

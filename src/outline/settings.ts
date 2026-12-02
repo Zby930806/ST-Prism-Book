@@ -20,7 +20,7 @@ const defaults = (): OutlineSettings => ({
   channel: {
     id: 'prism-outline-independent', name: '独立大纲 API', url: '', key: '', model: '',
     temperature: 0.7, maxTokens: OUTLINE_DEFAULT_MAX_TOKENS, timeoutSec: 180, stream: true,
-    prefill: false, excludeParams: [], reasoningEffort: '',
+    prefill: false, excludeParams: [], reasoningEffort: '', customHeaders: '', customBody: '',
   },
   progressCheck: { auto: false, interval: 3, autoAdvance: false },
   pace: 'normal',
@@ -70,6 +70,9 @@ function normalize(value: OutlineSettings | Record<string, unknown>): OutlineSet
       stream: c.stream !== false, prefill: c.prefill === true,
       excludeParams: Array.isArray(c.excludeParams) ? c.excludeParams.filter((p): p is string => typeof p === 'string') : [],
       reasoningEffort: typeof c.reasoningEffort === 'string' ? c.reasoningEffort.trim() : '',
+      // 自定义请求头、请求体:旧设置没有这两项时为空,不加请求头、不改请求体
+      customHeaders: typeof c.customHeaders === 'string' ? c.customHeaders.trim() : '',
+      customBody: typeof c.customBody === 'string' ? c.customBody.trim() : '',
     },
     // 旧设置没有这一项:按默认(不自动检查,间隔 3 楼,不自动切换阶段)
     progressCheck: {

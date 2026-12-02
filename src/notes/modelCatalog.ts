@@ -1,7 +1,7 @@
 import { onScopeDispose, ref, watch } from 'vue';
 import { ApiError, fetchModels } from '@/api/client';
 
-type ModelSource = { url: string; key: string; timeoutSec?: number };
+type ModelSource = { url: string; key: string; timeoutSec?: number; name?: string; customHeaders?: string };
 
 /** 列表只属于当前札记 API 草稿；不保存密钥/列表，不替用户选择或保存模型。 */
 export function useNotesModelCatalog(source: ModelSource) {
@@ -24,15 +24,16 @@ export function useNotesModelCatalog(source: ModelSource) {
     message.value = '';
     error.value = '';
   }
-  // 同一事件内改地址后立即重新拉取，也必须先失效旧请求。
-  watch(() => [source.url, source.key], reset, { flush: 'sync' });
+  // 同一事件内改地址后立即重新拉取，也必须先失效旧请求。自定义请求头也算：有的服务靠它认证，换了以后旧列表、旧报错都不作数。
+  watch(() => [source.url, source.key, source.customHeaders], reset, { flush: 'sync' });
   onScopeDispose(reset);
 
   async function pull() {
     if (loading.value) return;
     error.value = '';
     message.value = '';
-    const snapshot = { url: source.url.trim(), key: source.key, timeoutSec: source.timeoutSec };
+    // 自定义请求头随拉取一起发(有的服务靠它认证);和地址、密钥一样用界面上正在填的,不用先保存
+    const snapshot = { url: source.url.trim(), key: source.key, timeoutSec: source.timeoutSec, name: source.name, customHeaders: source.customHeaders };
     try {
       const url = new URL(snapshot.url);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error();
@@ -56,7 +57,7 @@ export function useNotesModelCatalog(source: ModelSource) {
       // 上游错误可能回显密钥、URL或HTML，只呈现状态码与分类后的恢复提示。
       const status = cause instanceof ApiError ? cause.status : undefined;
       const kind = cause instanceof ApiError && cause.title ? cause.kind : undefined;
-      const reason = kind === 'network' && cause instanceof ApiError ? `${cause.title}。${cause.hint}`
+      const reason = (kind === 'network' || kind === 'config') && cause instanceof ApiError ? `${cause.title}。${cause.hint}`
         : kind === 'timeout' ? '等了太久没有响应。检查网络，或调大超时再试。'
         : kind === 'format' ? '返回的不是模型列表。检查地址是不是指向接口（一般以 /v1 结尾）。'
         : kind === 'upstream' ? '服务商没有给出列表：可能是地址不对、密钥无效，或这家服务不提供模型列表。'

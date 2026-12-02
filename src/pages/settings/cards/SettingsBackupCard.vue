@@ -28,7 +28,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 function exportSettings() {
   try {
     const name = downloadSettingsBackup();
-    notice.value = { tone: 'ok', text: `已导出 ${name}（已去掉密钥）。` };
+    notice.value = { tone: 'ok', text: `已导出 ${name}（已去掉密钥和自定义请求头）。` };
   } catch (e) {
     notice.value = { tone: 'error', text: '导出失败：' + errorText(e) };
   }
@@ -107,7 +107,7 @@ function confirmImport() {
 
 <template>
   <Collapsible class="prism-settings-card" title="设置备份" :open="false">
-    <p class="prism-card-intro">导出或导入棱镜宝书的全部设置，包括副 API 渠道、摘要与注入、向量记忆、提示词、排除名单，以及札记、规划和世界书的设置。导出的文件不含 API 密钥；导入时，地址与本机是同一个服务器的保留本机已填写的密钥，地址换了服务器的需要重新填写。</p>
+    <p class="prism-card-intro">导出或导入棱镜宝书的全部设置，包括副 API 渠道、摘要与注入、向量记忆、提示词、排除名单，以及札记、规划和世界书的设置。导出的文件不含 API 密钥和自定义请求头；导入时，地址与本机是同一个服务器的保留本机已填写的，地址换了服务器的需要重新填写。</p>
 
     <div class="bbs-backup-row">
       <div class="bbs-backup-text">
