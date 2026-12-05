@@ -153,7 +153,7 @@ function customRequestOf(channel: CustomRequestSource & { name?: string }): Cust
  * ① 都没有(reasoningEffort 为空 = auto,自定义两项留空):走 `chat_completion_source: 'openai'`,
  *    与加这些功能之前**逐字节一致**——存量用户零变化。
  *
- * ② 设了其中任何一项:走 `'custom'`。因为 ST 代理对 openai 源的 reasoning_effort 卡**模型名白名单**
+ * ② 设了其中任何一项(思考强度被「排除参数」去掉的不算):走 `'custom'`。因为 ST 代理对 openai 源的 reasoning_effort 卡**模型名白名单**
  *    (src/constants.js 的 OPENAI_REASONING_EFFORT_MODELS,精确匹配 o1/o3/gpt-5 那批),
  *    模型名对不上就静默丢弃、还照样返回 200(实测确认),用户设了却无效且看不出来;
  *    openai 源也没有地方带别的请求头和请求体参数。
@@ -177,7 +177,7 @@ function customRequestOf(channel: CustomRequestSource & { name?: string }): Cust
  * - 请求头:先放按密钥生成的 Authorization,再放用户填的;用户自己写了 Authorization 就用用户的。
  * - 请求体:服务端把 custom_include_body 铺在 model、temperature、max_tokens 等之后,同名时以用户填的为准;
  *   思考强度下拉生成的 reasoning_effort 也会被用户填的同名参数盖掉。
- * - 「排除参数」里列出的名称,用户填在自定义请求体里的同名参数同样不发(与酒馆「附加参数」的先加后删一致)。
+ * - 「排除参数」在合并之后生效:列出的名称不论来自思考强度下拉还是自定义请求体,都不发(与酒馆「附加参数」的先加后删一致)。
  *
  * 另:请求体固定带 `tool_choice: 'none'`,这是给第三方 fetch 拦截器的声明式放行握手。
  * 酒馆助手预设脚本(如 Kemini Dramatron 面板)可能 monkey-patch `window.parent.fetch`,
@@ -198,9 +198,11 @@ export function buildRequestBody(
 ): Record<string, unknown> {
   const effort = channel.reasoningEffort?.trim() ?? '';
   const excluded = new Set((channel.excludeParams ?? []).map(p => p.trim()).filter(Boolean));
-  const extraBody = Object.fromEntries(Object.entries(custom.body).filter(([name]) => !excluded.has(name)));
-  const includeBody = { ...(effort ? { reasoning_effort: effort } : {}), ...extraBody };
-  const viaCustom = !!effort || Object.keys(custom.headers).length > 0 || Object.keys(extraBody).length > 0;
+  // 先合并再排除:思考强度生成的 reasoning_effort 在前、自定义请求体在后(同名以它为准),合并完再去掉「排除参数」里的名称
+  const merged = { ...(effort ? { reasoning_effort: effort } : {}), ...custom.body };
+  const includeBody = Object.fromEntries(Object.entries(merged).filter(([name]) => !excluded.has(name)));
+  // 排除之后什么都不剩、也没填请求头时走 openai 源,与没设思考强度时的请求相同
+  const viaCustom = Object.keys(custom.headers).length > 0 || Object.keys(includeBody).length > 0;
   const common = {
     model: channel.model,
     messages,
@@ -255,8 +257,12 @@ async function requestCompletionAtUrl(
 ): Promise<string> {
   const ctx = getContext();
   if (!ctx) throw apiFailure('config', '酒馆上下文还没准备好', '请等页面加载完成后重试。');
-  if (!channel.url || !channel.model) {
-    throw apiFailure('config', `「${channel.name || '未命名渠道'}」还没有填写${!channel.url ? ' API 地址' : '模型名'}`, '请先在对应的 API 设置里补全。');
+  if (!channel.url?.trim() || !channel.model) {
+    throw apiFailure('config', `「${channel.name || '未命名渠道'}」还没有填写${!channel.url?.trim() ? ' API 地址' : '模型名'}`, '请先在对应的 API 设置里补全。');
+  }
+  // 整理后为空的地址不能交给酒馆转发,直接报错
+  if (!reverseProxy) {
+    throw apiFailure('config', `「${channel.name || '未命名渠道'}」的 API 地址不完整`, '请填写以 http:// 或 https:// 开头的完整地址，如 https://api.example.com/v1。');
   }
 
   const stream = channel.stream ?? false;
@@ -731,20 +737,23 @@ export async function fetchModels(
 ): Promise<string[]> {
   const ctx = getContext();
   if (!ctx) throw apiFailure('config', '酒馆上下文还没准备好', '请等页面加载完成后重试。');
-  if (!channel.url) throw apiFailure('config', '请先填写 API 地址');
+  if (!channel.url?.trim()) throw apiFailure('config', '请先填写 API 地址');
+  const url = normalizeUrl(channel.url);
+  // 同 requestCompletionAtUrl:整理后为空的地址不交给酒馆
+  if (!url) throw apiFailure('config', 'API 地址不完整', '请填写以 http:// 或 https:// 开头的完整地址，如 https://api.example.com/v1。');
 
   const headers = parseCustomHeaders(channel.customHeaders);
   if (!headers.ok) throw customRequestFailure(channel.name, '自定义请求头', headers.error);
   const body = Object.keys(headers.value).length
     ? {
         chat_completion_source: 'custom',
-        custom_url: normalizeUrl(channel.url),
+        custom_url: url,
         // 与 buildRequestBody 相同:custom 源不读 proxy_password,密钥靠 Authorization 盖掉酒馆自己保存的 Custom 密钥
         custom_include_headers: JSON.stringify({ Authorization: `Bearer ${channel.key || ''}`, ...headers.value }),
       }
     : {
         chat_completion_source: 'openai',
-        reverse_proxy: normalizeUrl(channel.url),
+        reverse_proxy: url,
         proxy_password: channel.key || '',
       };
 

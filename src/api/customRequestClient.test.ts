@@ -220,3 +220,86 @@ describe('拉取模型列表', () => {
     expect(await fetchModels(withBody)).toEqual(['model-a']);
   });
 });
+
+describe('思考强度与「排除参数」：先合并，再排除', () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.spyOn(context, 'getContext').mockReturnValue({ getRequestHeaders: () => ({ 'Content-Type': 'application/json' }) } as unknown as STContext);
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('思考强度 high、自定义请求体 reasoning_effort: low、排除 reasoning_effort：哪里都不带 reasoning_effort，与清空思考强度时逐字相同', () => {
+    const over = { reasoningEffort: 'high', customBody: 'reasoning_effort: low', excludeParams: ['reasoning_effort'] };
+    const text = JSON.stringify(build(over));
+    expect(text).not.toContain('reasoning_effort');
+    expect(text).toBe(JSON.stringify(build({ ...over, reasoningEffort: '' })));
+  });
+
+  it('排除了 reasoning_effort 时，不论思考强度、自定义请求体、请求头怎么填，请求都与清空思考强度时逐字相同', () => {
+    for (const reasoningEffort of ['low', 'high', '我自己的档位'])
+      for (const customBody of ['', 'reasoning_effort: low', 'top_k: 20', 'reasoning_effort: low\ntop_k: 20'])
+        for (const customHeaders of ['', 'X-Title: MyApp'])
+          for (const excludeParams of [['reasoning_effort'], [' reasoning_effort ', 'temperature']]) {
+            const over = { reasoningEffort, customBody, customHeaders, excludeParams };
+            expect(JSON.stringify(build(over)), JSON.stringify(over)).toBe(JSON.stringify(build({ ...over, reasoningEffort: '' })));
+          }
+  });
+
+  it('只设了思考强度又排除了它：回到 openai 源；填了请求头时仍走 custom 源，但不发 custom_include_body', () => {
+    expect(build({ reasoningEffort: 'high', excludeParams: ['reasoning_effort'] }).chat_completion_source).toBe('openai');
+    const body = build({ reasoningEffort: 'high', excludeParams: ['reasoning_effort'], customHeaders: 'X-Title: MyApp' });
+    expect(body.chat_completion_source).toBe('custom');
+    expect(included(body, 'custom_include_headers')).toEqual({ Authorization: 'Bearer k', 'X-Title': 'MyApp' });
+    expect(body).not.toHaveProperty('custom_include_body');
+  });
+
+  it('没有排除 reasoning_effort 时照旧：下拉的值照发，自定义请求体里写的盖过它，排除别的参数不影响它', () => {
+    expect(included(build({ reasoningEffort: 'high' }), 'custom_include_body')).toEqual({ reasoning_effort: 'high' });
+    expect(included(build({ reasoningEffort: 'high', customBody: 'reasoning_effort: low\ntop_k: 20', excludeParams: ['top_k'] }), 'custom_include_body')).toEqual({ reasoning_effort: 'low' });
+    const body = build({ reasoningEffort: 'high', excludeParams: ['temperature'] });
+    expect(body.temperature).toBeUndefined();
+    expect(included(body, 'custom_include_body')).toEqual({ reasoning_effort: 'high' });
+  });
+
+  it('经 requestCompletion 发给酒馆的请求里同样不带', async () => {
+    fetchMock.mockResolvedValue(Response.json({ choices: [{ message: { content: '好的' }, finish_reason: 'stop' }] }));
+    await requestCompletion({ ...channel, reasoningEffort: 'high', customBody: 'reasoning_effort: low', excludeParams: ['reasoning_effort'] }, msgs);
+    const sent = fetchMock.mock.calls[0][1]?.body as string;
+    expect(sent).not.toContain('reasoning_effort');
+    expect(JSON.parse(sent).chat_completion_source).toBe('openai');
+  });
+});
+
+describe('地址规范化后为空时不发请求', () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  beforeEach(() => {
+    fetchMock.mockReset().mockImplementation(async () => Response.json({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], data: [{ id: 'm' }] }));
+    vi.spyOn(context, 'getContext').mockReturnValue({ getRequestHeaders: () => ({ 'Content-Type': 'application/json' }) } as unknown as STContext);
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it.each(['/', '//', '/chat/completions', ' /chat/completions/ '])('地址 %j：补全、测试渠道、拉取模型列表都报地址不完整，一次请求都不发', async url => {
+    await expect(requestCompletion({ ...channel, url }, msgs)).rejects.toMatchObject({ kind: 'config', title: '「测试渠道」的 API 地址不完整' });
+    const tested = await testChannel({ ...channel, url });
+    expect(tested.ok).toBe(false);
+    expect(tested.message).toContain('API 地址不完整');
+    await expect(fetchModels({ url, key: 'k' })).rejects.toMatchObject({ kind: 'config', title: 'API 地址不完整' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('只有空格：与没填一样，按「还没有填写 API 地址」报，一次请求都不发', async () => {
+    await expect(requestCompletion({ ...channel, url: '   ' }, msgs)).rejects.toMatchObject({ kind: 'config', title: '「测试渠道」还没有填写 API 地址' });
+    expect((await testChannel({ ...channel, url: '   ' })).ok).toBe(false);
+    await expect(fetchModels({ url: '   ', key: 'k' })).rejects.toMatchObject({ kind: 'config', message: '请先填写 API 地址。' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('有效地址照常发出', async () => {
+    expect(await requestCompletion(channel, msgs)).toBe('ok');
+    expect(await fetchModels({ url: 'https://api.example.com', key: 'k' })).toEqual(['m']);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
