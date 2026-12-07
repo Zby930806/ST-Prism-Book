@@ -8,8 +8,7 @@ import './settings.css';
 import Icon from '@/components/Icon.vue';
 import PageHeader from '@/components/PageHeader.vue';
 import { apiSettings } from '@/api/settings';
-import { checkForUpdate, defaultSwitchTarget, INTERNAL_UPDATE_NOTICE, LINE_LABEL, openSwitchDialog, openUpdateDialog, spaced, updateState } from '@/memory/update';
-import { toast } from '@/st/toast';
+import { checkUpdateNow, defaultSwitchTarget, INTERNAL_UPDATE_NOTICE, LINE_LABEL, openSwitchDialog, openUpdateDialog, spaced, updateState } from '@/memory/update';
 import { computed, ref, useId } from 'vue';
 import ApiChannelsCard from './cards/ApiChannelsCard.vue';
 import OtherApiCard from './cards/OtherApiCard.vue';
@@ -31,25 +30,7 @@ import RestoreHiddenFloors from './RestoreHiddenFloors.vue';
 /* 总开关：读屏名称固定为功能名，开关状态由 aria-checked 表达，说明文字作为描述。 */
 const masterDescId = useId();
 
-/* —— 版本与更新：有新版本时「更新」打开更新窗口（App 上的 UpdateDialog）；没有时可以手动检查一次 —— */
-const UNSUPPORTED_NOTICE = {
-  manual: '这份棱镜宝书是手动复制的文件，不是用仓库地址安装的，不能在宝书里更新。请在酒馆的「管理扩展」里删除后，用仓库地址重新安装。',
-  upstream: '这份棱镜宝书的安装来源是原版柏宝书的仓库，为免装上原版，不在宝书里更新。请在酒馆的「管理扩展」里删除后，用本仓库地址重新安装。',
-  missing: '酒馆的扩展列表里没有找到棱镜宝书的安装目录，不能在宝书里更新。请到酒馆的「管理扩展」里查看安装情况。',
-} as const;
-async function checkUpdateNow() {
-  const result = await checkForUpdate(true);
-  if (result === 'available') openUpdateDialog();
-  else if (result === 'up-to-date') toast(upToDateNotice(), 'success');
-  else if (result === 'unsupported') toast(UNSUPPORTED_NOTICE[updateState.unsupportedReason || 'manual'], 'warning');
-  else toast('检查更新失败：酒馆服务器可能连不上安装来源，浏览器也没读到另一条线路上的版本信息，可以稍后再试。', 'error');
-}
-function upToDateNotice(): string {
-  const notice = `已经是最新版本 v${updateState.current}。`;
-  if (!updateState.sourceUnreachable) return notice;
-  const target = LINE_LABEL[defaultSwitchTarget()];
-  return notice + spaced(`酒馆服务器连不上${updateState.line ? LINE_LABEL[updateState.line] : '安装来源'}，这次是浏览器从${target}查的；有新版本时，可以改从${target}安装。`);
-}
+/* —— 版本与更新：有新版本时「更新」打开更新窗口（App 上的 UpdateDialog）；没有时可以手动检查一次（checkUpdateNow，结果用提示告知） —— */
 
 /* 更新线路：安装来源是本扩展的 GitHub 仓库或码云镜像（或酒馆连不上安装来源）时显示，可以改用另一条 */
 const lineText = computed(() => {

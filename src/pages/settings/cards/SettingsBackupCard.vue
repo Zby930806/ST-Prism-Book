@@ -3,6 +3,7 @@
 import Collapsible from '@/components/Collapsible.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import Icon from '@/components/Icon.vue';
+import { onTauriTavern, TT_EXPORT_HINT } from '@/api/tauriTavern';
 import { getContext } from '@/st/context';
 import { toast } from '@/st/toast';
 import { applySettingsImport, describeImportPlan, downloadSettingsBackup, parseSettingsBackup, planSettingsImport, type ImportPlan } from '@/settingsBackup';
@@ -28,7 +29,9 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 function exportSettings() {
   try {
     const name = downloadSettingsBackup();
-    notice.value = { tone: 'ok', text: `已导出 ${name}（已去掉密钥和自定义请求头）。` };
+    notice.value = onTauriTavern()
+      ? { tone: 'busy', text: `已交给 TT 酒馆保存 ${name}（已去掉密钥和自定义请求头）。${TT_EXPORT_HINT}` }
+      : { tone: 'ok', text: `已导出 ${name}（已去掉密钥和自定义请求头）。` };
   } catch (e) {
     notice.value = { tone: 'error', text: '导出失败：' + errorText(e) };
   }

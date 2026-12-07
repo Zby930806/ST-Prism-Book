@@ -1,5 +1,5 @@
 import { taskContextPrompt } from '@/memory/taskContext';
-import type { ChatMsg } from '@/api/client';
+import type { ChatMsg, ResponseObserver } from '@/api/client';
 import { hostGenerating, MAIN_API_TOKENS_SETTING, mainApiAvailable, requestCompletion, requestViaMainApi } from '@/api/client';
 import { ApiError, apiFailure, containsCompleteJson, describeFailure, isRetryable, looksLikeUnfinishedJson, partialReply, withContext } from '@/api/errors';
 import { apiSettings, engineActiveHere, getChannelForTask, normalizeBatchFullRecent, normalizeBatchMaxFloors } from '@/api/settings';
@@ -16,6 +16,7 @@ import { implausibleSummary } from './summarySanity';
 import { npcMentioned } from './npcLabel';
 import { planAutoEnrichment, readEnrichRecord, runAutoEnrichment, writeEnrichRecords, type EnrichRecordUpdate } from './npcEnrich';
 import { parseSummaryResponse, SummaryResponseError, describeDropped, type DroppedEvidence } from './summaryResponse';
+import { rememberSummaryDiagnostic, resetSummaryDiagnostics, startSummaryDiagnostic } from './summaryDiagnostic';
 import { selectKnowledgeForSummary } from './knowledge';
 import { clearInjection, refreshInjection, renderHistoryNodes, selectHistoryNodesBefore } from './inject';
 import { batchSummaryChecklist, buildBatchSummaryPrompt, buildCharCardSystem, buildPersonaSystem, buildResummaryPrompt, buildSummaryPrompt, buildSummaryThinking, sendsContentBoundary, summaryMaxChars, usesBuiltinSummary, buildWorldInfoSystem, fmtItemLogInline, RESUMMARY_THINKING_PREFILL, selectRecentResolvedPlans } from './prompts';
@@ -54,16 +55,17 @@ export const engineState = reactive({
   lastRunAt: 0,
 });
 
-/** 记录失败:lastError 保留完整一句话(供提示气泡等),lastFailure 供摘要页分行展示。 */
+/** 记录失败:lastError 保留完整一句话(供提示气泡等),lastFailure 供摘要页分行展示,摘要请求的诊断跟着换。 */
 function recordFailure(error: unknown): void {
   if (error instanceof ApiError && error.title) {
     const view = describeFailure(error);
     engineState.lastError = view.message;
     engineState.lastFailure = { message: view.message, title: view.title, hint: view.hint, detail: view.detail };
-    return;
+  } else {
+    engineState.lastError = error instanceof Error ? error.message : String(error);
+    engineState.lastFailure = null;
   }
-  engineState.lastError = error instanceof Error ? error.message : String(error);
-  engineState.lastFailure = null;
+  rememberSummaryDiagnostic(error, engineState.lastError);
 }
 
 /**
@@ -1200,7 +1202,8 @@ async function applyWindowHiddenState(chat: STMessage[], dropTail: boolean): Pro
  * 主 API 也不可用(ST 无 generateRaw)时返回 error,调用方据此早退并写 lastError。
  */
 interface Sender {
-  send: (messages: ChatMsg[]) => Promise<string>;
+  /** observe:只读观察这次请求(摘要失败诊断用),不改变请求;跟随主 API 时酒馆不给这些信息,不调用。 */
+  send: (messages: ChatMsg[], observe?: ResponseObserver) => Promise<string>;
   label: string;
   /** 出错时告诉用户去哪里改设置。 */
   settings: string;
@@ -1216,7 +1219,7 @@ export function resolveSender(task: TaskType): Sender | { error: string } {
   const channel = getChannelForTask(task);
   if (channel) {
     return {
-      send: messages => requestCompletion(channel, messages),
+      send: (messages, observe) => observe ? requestCompletion(channel, messages, { onResponse: observe }) : requestCompletion(channel, messages),
       label: `渠道「${channel.name}」(${channel.model})`,
       settings: `设置 → 副 API → ${channel.name || '未命名渠道'}`,
       mainApi: false,
@@ -1660,7 +1663,13 @@ async function summarizeFloorWork(
   let dropped: DroppedEvidence[] = [];
   let skipped: DroppedEvidence[] = [];
   const openSecrets = stateBefore.secrets.filter(s => s.status === 'open');
-  const delta = await sendAndParse(request => { assertUnchanged(); return sender.send(request); }, messages, (raw, finalAttempt) => {
+  const diagnostic = startSummaryDiagnostic(sender, 'floor', {
+    floors: [aiFloor],
+    targets: targets.length,
+    texts: () => ({ raw: sources.map(s => s.text), cleaned: sources.map(s => cleanBody(s.text)) }),
+    inputs: () => ({ card: charCard, persona, worldInfo }),
+  });
+  const delta = await sendAndParse(request => { diagnostic.begin(); assertUnchanged(); return diagnostic.sent(sender.send(request, diagnostic.request(request))); }, messages, diagnostic.parse((raw, finalAttempt) => {
     if (extractJsonObject(raw) === null) {
       const unfinished = unfinishedReply(raw);
       if (unfinished) throw unfinished;
@@ -1694,14 +1703,14 @@ async function summarizeFloorWork(
     // 字数要求只写在提示词里;写超了照常保存,这里只把字数记进日志方便排查。
     console.log('[棱镜宝书] 摘要校验通过:', { floor: aiFloor, chars: Array.from(d.summary).length, ...(builtin ? { target: summaryMaxChars() } : {}), fields: Object.keys(d) });
     return d;
-  }).catch((error: unknown) => {
+  })).catch((error: unknown) => {
     if (error instanceof SourceChangedError) throw error;
     if (error instanceof SummaryResponseError) {
       // 只标记解析失败：尚未进入 applyLeafForFloor，不把提交后的其他故障说成未保存。
       throw new SummaryResponseError('楼层 #' + aiFloor + ' 摘要未保存（该楼已有记录保持不变）。' + error.message);
     }
     throw failureFor(error, `楼层 #${aiFloor} 摘要未完成`, sender);
-  });
+  }).catch((error: unknown) => { throw error instanceof SourceChangedError ? error : diagnostic.attach(error); });
   assertUnchanged();
 
   // 回看原文补档案:主摘要解析之后、写入叶子之前。本楼新增或被提到、档案缺外貌/身份/性别的角色,
@@ -2363,11 +2372,16 @@ async function summarizeLiteChunk(chat: STMessage[], floors: number[], sender: S
     { role: 'assistant', content: RESUMMARY_THINKING_PREFILL },
   );
   assertUnchanged();
-  const items = await sendAndParse(request => { assertUnchanged(); return sender.send(request); }, messages, (raw, finalAttempt) => {
+  const diagnostic = startSummaryDiagnostic(sender, 'lite', {
+    floors,
+    texts: () => ({ raw: sources.map(s => s.text), cleaned: sources.map(s => cleanBody(s.text)) }),
+    inputs: () => ({ card: charCard, persona }),
+  });
+  const items = await sendAndParse(request => { diagnostic.begin(); assertUnchanged(); return diagnostic.sent(sender.send(request, diagnostic.request(request))); }, messages, diagnostic.parse((raw, finalAttempt) => {
     const parsed = parseLiteReply(raw, floors, finalAttempt, f => floorSourceChars(chat, f));
     console.log('[棱镜宝书] 合并摘要校验通过:', { floors: [...parsed.items.keys()], rest: parsed.rest, chars: [...parsed.items.values()].map(item => Array.from(item.summary).length) });
     return parsed;
-  }).catch((error: unknown) => {
+  })).catch((error: unknown) => {
     if (error instanceof SummaryResponseError) {
       throw new SummaryResponseError(`${label} 合并摘要未保存（这些楼层仍待摘要）。${error.message}`);
     }
@@ -2379,7 +2393,7 @@ async function summarizeLiteChunk(chat: STMessage[], floors: number[], sender: S
       throw apiFailure(failure.kind, failure.title, hint, { status: failure.status, detail: failure.detail, partial: failure.partial });
     }
     throw failure;
-  });
+  }).catch((error: unknown) => { throw diagnostic.attach(error); });
   assertUnchanged();
 
   // 时间:正文标签优先,其次模型给的。已设开场时间时与逐层摘要同口径:一端缺失沿用另一端,两端都缺沿用上一层的结束时间。
@@ -3422,6 +3436,7 @@ export function bindEngine(): void {
       clearRecallInjection(); // 切聊天先抹掉上个聊天的召回残留(新聊天下次生成再重算)
       clearRecallDebug(); // 「上次召回」的面板和快捷回复按钮也只说当前聊天
       clearResummaryHold(); // 总结的暂停记录只对当前聊天有效,切换聊天后清除(切回来时照常再试一次)
+      resetSummaryDiagnostics(); // 摘要失败的诊断只属于出错的那个聊天,切回来也不恢复
       setTimeout(() => {
         normalizeBacklogNotices(getContext()?.chat ?? []);
         refreshInjection();

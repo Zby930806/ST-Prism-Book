@@ -160,6 +160,13 @@ describe('连接测试与主 API', () => {
     expect(result.detail).toContain('finish_reason=length');
   });
 
+  it('能连通但回复为空时报「连接正常」，中文与 API 之间留空格', async () => {
+    respond(Response.json({ choices: [{ message: { content: '' }, finish_reason: 'stop' }] }));
+    expect(await testChannel(channel)).toMatchObject({ ok: true, warning: true, message: '连接正常，但 API 返回了空内容。' });
+    respond(Response.json({ choices: [{ message: { content: '', reasoning_content: '想' }, finish_reason: 'stop' }] }));
+    expect(await testChannel(channel)).toMatchObject({ ok: true, warning: true, message: '连接正常，但模型只输出了思考过程，没有给出正文。' });
+  });
+
   it('密钥错误时测试失败并给出可读原因', async () => {
     respond(Response.json({ error: { message: 'Unauthorized' } }));
     const result = await testChannel(channel);

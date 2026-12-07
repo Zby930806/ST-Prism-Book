@@ -62,8 +62,9 @@ export function extractJsonObject<T = unknown>(raw: string): T | null {
  * 结构符(: , } ] 或结尾)时才当作结束引号,否则判为正文里的野引号并补成 \"。
  * 对本就合法的 JSON 是恒等变换(合法 JSON 的字符串内不存在未转义的 "),故绝不会把能解析的弄坏;
  * 遇到真正歧义(野引号紧贴 ASCII 逗号)时会解析失败落到重试,不会静默截断成错数据。
+ * 导出只为让失败诊断(replyAnatomy.ts 里带位置的同一套步骤)和它对拍。
  */
-function escapeStrayQuotes(s: string): string {
+export function escapeStrayQuotes(s: string): string {
   let out = '';
   let inString = false;
   for (let i = 0; i < s.length; i++) {

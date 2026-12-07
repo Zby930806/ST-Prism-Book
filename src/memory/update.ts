@@ -5,6 +5,8 @@
  *   (GitHub 原始文件、码云接口、jsDelivr 依次尝试),都读不到只提示有新版本。
  * - 酒馆查不成(git fetch 失败或超时,国内连 GitHub 常见)时,改由浏览器读另一条线路上的版本号;
  *   有新版本时提示改从那条线路重新安装。
+ * - TT 酒馆每连不上一次安装来源,都会自己弹一条红色的「后端错误」(原版酒馆不出声)。所以在 TT 酒馆里记下「没连上」,
+ *   之后一天内的自动检查不再让它去连,直接由浏览器查;手动检查(设置页的「检查更新」、更新窗口的「重新检查」)照常让它去连。
  * - 提示:设置导航亮角标、设置页显示「更新」;打开宝书时弹出更新窗口,每次打开酒馆最多自动弹一次。
  * - 安装:确认后调用酒馆的扩展更新接口(/api/extensions/update,即 git pull),成功后自动刷新酒馆;
  *   刷新后从本机新装好的 README 读出这次的更新内容弹出来,不依赖外网。
@@ -13,6 +15,7 @@
  * 安装来源是原版柏宝书仓库时不提示、不更新,以免把本扩展换成原版;不是用仓库地址安装的(手动复制)无法在插件内更新。
  */
 import { reactive } from 'vue';
+import { onTauriTavern } from '@/api/tauriTavern';
 import { getContext } from '@/st/context';
 import { toast } from '@/st/toast';
 import { PLUGIN_VERSION, versionedAssetUrl } from '@/version';
@@ -98,6 +101,9 @@ const NOTES_LIMIT = 5;
 /** 上次自动检查的时间和结果:已是最新或不能更新时,这段时间内刷新页面不再让酒馆去查(手动「检查更新」不受限)。 */
 const LAST_CHECK_KEY = 'bbs.update.lastCheck';
 export const UPDATE_CHECK_INTERVAL_MS = 3 * 60 * 60_000;
+/** TT 酒馆上次没连上安装来源的时间和来源:这段时间内自动检查不再让它去连(见 rememberedUnreachable)。 */
+const HOST_UNREACHABLE_KEY = 'bbs.update.hostUnreachable';
+export const HOST_RETRY_INTERVAL_MS = 24 * 60 * 60_000;
 
 /** a 是否比 b 新:按点分段比较数字(1.4.10 比 1.4.9 新),段内数字后的后缀不计,缺段按 0。 */
 export function isNewerVersion(a: string, b: string): boolean {
@@ -159,10 +165,15 @@ export function lineOf(source: RepoRef | null): UpdateLine | '' {
   return source && source.repo.toLowerCase() === OFFICIAL_REPOS[source.host].toLowerCase() ? source.host : '';
 }
 
-/** 酒馆检查失败时的报错(git 的输出)里提到的仓库;认不出时返回 null。 */
+/**
+ * 酒馆检查失败时的报错里提到的仓库;认不出时返回 null。
+ * 原版酒馆给的是 git 的输出,里面是仓库地址;TT 酒馆给的是它没连上的那个请求地址,
+ * 即仓库地址后面跟着 /info/refs 或 /git-upload-pack(可能还带查询参数),去掉这一段再认。
+ */
 export function repoInError(text: string): RepoRef | null {
   for (const [url] of text.matchAll(/(?:https?:\/\/|git@)[^\s'"]+/gi)) {
-    const source = repoOf(url.replace(/[),.:;]+$/, ''));
+    const repo = url.replace(/[),.:;]+$/, '').replace(/[?#].*$/, '').replace(/\/(?:info\/refs|git-upload-pack)$/i, '');
+    const source = repoOf(repo);
     if (source) return source;
   }
   return null;
@@ -325,18 +336,62 @@ function noUpdate(result: UpdateCheckResult, reason: typeof updateState.unsuppor
   return result;
 }
 
+/** 酒馆没连上的安装来源:本扩展的某条线路;报错里认不出(unknown,按 GitHub 算,多数是从 GitHub 安装的);别人的仓库(other,没有另一条线路可查)。 */
+type UnreachableSource = UpdateLine | 'unknown' | 'other';
+
+function unreachableSource(errorText: string): UnreachableSource {
+  const source = repoInError(errorText);
+  return source ? lineOf(source) || 'other' : 'unknown';
+}
+
+/**
+ * TT 酒馆上次没连上的安装来源;没有记录、过了 HOST_RETRY_INTERVAL_MS、换了版本(在别处更新过)或不在 TT 酒馆里时返回 null。
+ * 只用于自动检查:TT 酒馆每连不上一次都会弹一条红色的「后端错误」,而它连不上时本来也是由浏览器去查,
+ * 所以这段时间内不再让它去连。原版酒馆连不上时不出声,每次照常去查,不走这里。
+ */
+function rememberedUnreachable(): UnreachableSource | null {
+  if (!onTauriTavern()) return null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(HOST_UNREACHABLE_KEY) ?? 'null') as { at?: unknown; source?: unknown; version?: unknown } | null;
+    if (!saved || saved.version !== PLUGIN_VERSION || typeof saved.at !== 'number') return null;
+    if (Date.now() - saved.at < 0 || Date.now() - saved.at >= HOST_RETRY_INTERVAL_MS) return null;
+    const { source } = saved;
+    return source === 'github' || source === 'gitee' || source === 'unknown' || source === 'other' ? source : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberUnreachable(source: UnreachableSource): void {
+  if (!onTauriTavern()) return;
+  try {
+    localStorage.setItem(HOST_UNREACHABLE_KEY, JSON.stringify({ at: Date.now(), source, version: PLUGIN_VERSION }));
+  } catch {
+    /* 只影响下次是否再让酒馆去连 */
+  }
+}
+
+/** 酒馆连上了安装来源(检查成功、更新或改用线路装好了):之后的自动检查照常让它去查。 */
+function forgetUnreachable(): void {
+  if (!onTauriTavern()) return;
+  try {
+    localStorage.removeItem(HOST_UNREACHABLE_KEY);
+  } catch {
+    /* 同上 */
+  }
+}
+
 /**
  * 酒馆没查成(git fetch 失败或超时)时,由浏览器读另一条线路上的版本号。安装来源是本扩展的仓库、或报错里认不出时
- * (按 GitHub 算,多数是从 GitHub 安装的)才查;其他仓库没有另一条线路,算没查成。
+ * (按 GitHub 算)才查;其他仓库没有另一条线路,算没查成。
  */
-async function checkViaMirror(errorText: string): Promise<UpdateCheckResult> {
-  const source = repoInError(errorText);
-  const line = source ? lineOf(source) : 'github';
-  if (!line) return 'failed';
+async function checkViaMirror(source: UnreachableSource): Promise<UpdateCheckResult> {
+  if (source === 'other') return 'failed';
+  const line = source === 'unknown' ? 'github' : source;
   const target = otherLine(line);
   const release = await readRelease(releaseSources({ host: line, repo: OFFICIAL_REPOS[line] }, 'main', target));
   if (!release?.version) return 'failed';
-  updateState.line = source ? line : '';
+  updateState.line = source === 'unknown' ? '' : line;
   updateState.sourceUnreachable = true;
   if (!isNewerVersion(release.version, PLUGIN_VERSION)) return noUpdate('up-to-date');
   updateState.available = true;
@@ -346,21 +401,28 @@ async function checkViaMirror(errorText: string): Promise<UpdateCheckResult> {
   return 'available';
 }
 
-async function runCheck(): Promise<UpdateCheckResult> {
+async function runCheck(force: boolean): Promise<UpdateCheckResult> {
   updateState.checking = true;
   updateState.offerSwitch = false;
   try {
     const install = await findInstall();
     if (!install) return noUpdate('unsupported', 'missing');
+    const remembered = force ? null : rememberedUnreachable();
+    if (remembered) return await checkViaMirror(remembered);
     let resp: Response | null;
     try {
       resp = await postJson('/api/extensions/version', { extensionName: install.name, global: install.global }, 60_000);
     } catch {
       resp = null;
     }
-    // 酒馆执行 git fetch 失败(返回 500 和 git 的报错)、超时或前置代理等不及:多半是服务器连不上安装来源
-    if (!resp || resp.status >= 500) return await checkViaMirror(resp ? await resp.text().catch(() => '') : '');
+    // 酒馆执行 git fetch 失败(返回 500 和报错)、超时或前置代理等不及:多半是服务器连不上安装来源
+    if (!resp || resp.status >= 500) {
+      const source = unreachableSource(resp ? await resp.text().catch(() => '') : '');
+      rememberUnreachable(source);
+      return await checkViaMirror(source);
+    }
     if (!resp.ok) return 'failed';
+    forgetUnreachable();
     const info = (await resp.json()) as { currentBranchName?: string; currentCommitHash?: string; isUpToDate?: boolean; remoteUrl?: string };
     const remote = String(info.remoteUrl ?? '');
     // 不是 git 仓库(手动复制安装)时酒馆返回空的提交号和地址;来源是原版柏宝书时不更新
@@ -426,9 +488,10 @@ function rememberCheck(result: UpdateCheckResult): void {
 }
 
 /**
- * 检查更新,结果写进 updateState。一次会话只查一次(刷新页面后重查),force=true 时重新查(设置页的「检查更新」)。
+ * 检查更新,结果写进 updateState。一次会话只查一次(刷新页面后重查),force=true 时重新查(手动检查,见 checkUpdateNow)。
  * 自动检查时,上次查过「已是最新」或「不能更新」且不到 3 小时就沿用,不再让酒馆去查:
  * 每查一次都要酒馆对安装目录 git fetch,网络不好时频繁刷新页面会让好几次查询挂在后台,还会让之后的更新失败。
+ * TT 酒馆里,上次没连上安装来源且不到一天时,自动检查也不让它去连,直接由浏览器查(见 rememberedUnreachable)。
  * 查询失败不清除上次的结论,也不打扰用户。
  */
 export function checkForUpdate(force = false): Promise<UpdateCheckResult> {
@@ -439,13 +502,47 @@ export function checkForUpdate(force = false): Promise<UpdateCheckResult> {
     lastCheck = cached;
     return Promise.resolve(cached);
   }
-  pendingCheck = runCheck()
+  pendingCheck = runCheck(force)
     .then(result => {
       rememberCheck(result);
       return (lastCheck = result);
     })
     .finally(() => { pendingCheck = null; });
   return pendingCheck;
+}
+
+/** 不能在插件内更新时的说明,按原因。 */
+const UNSUPPORTED_NOTICE = {
+  manual: '这份棱镜宝书是手动复制的文件，不是用仓库地址安装的，不能在宝书里更新。请在酒馆的「管理扩展」里删除后，用仓库地址重新安装。',
+  upstream: '这份棱镜宝书的安装来源是原版柏宝书的仓库，为免装上原版，不在宝书里更新。请在酒馆的「管理扩展」里删除后，用本仓库地址重新安装。',
+  missing: '酒馆的扩展列表里没有找到棱镜宝书的安装目录，不能在宝书里更新。请到酒馆的「管理扩展」里查看安装情况。',
+} as const;
+
+function upToDateNotice(): string {
+  const notice = `已经是最新版本 v${updateState.current}。`;
+  if (!updateState.sourceUnreachable) return notice;
+  const target = LINE_LABEL[defaultSwitchTarget()];
+  return notice + spaced(`酒馆服务器连不上${updateState.line ? LINE_LABEL[updateState.line] : '安装来源'}，这次是浏览器从${target}查的；有新版本时，可以改从${target}安装。`);
+}
+
+/**
+ * 手动检查一次(设置页的「检查更新」、更新窗口里的「重新检查」):让酒馆重新去查,有新版本就打开更新窗口,其余情况提示一句。
+ * 查出没有新版本或不能更新时,开着的更新窗口随之关掉;没查成时保留上次的结论,窗口不动。
+ */
+export async function checkUpdateNow(): Promise<UpdateCheckResult> {
+  const result = await checkForUpdate(true);
+  if (result === 'available') {
+    openUpdateDialog();
+    return result;
+  }
+  if (result === 'failed') {
+    toast('检查更新失败：酒馆服务器可能连不上安装来源，浏览器也没读到另一条线路上的版本信息，可以稍后再试。', 'error');
+    return result;
+  }
+  closeUpdateDialog();
+  if (result === 'up-to-date') toast(upToDateNotice(), 'success');
+  else toast(UNSUPPORTED_NOTICE[updateState.unsupportedReason || 'manual'], 'warning');
+  return result;
 }
 
 /** 更新失败时给用户看的原因。 */
@@ -470,8 +567,9 @@ async function requireInstall(): Promise<Install> {
   return install;
 }
 
-/** 刷新后要提示的内容记下来,过 RELOAD_DELAY_MS 刷新酒馆。 */
+/** 刷新后要提示的内容记下来,过 RELOAD_DELAY_MS 刷新酒馆。走到这里时酒馆刚从安装来源(或新线路)拉取成功。 */
 function reloadAfter(switchedTo?: UpdateLine): void {
+  forgetUnreachable();
   try {
     localStorage.setItem(UPDATED_FROM_KEY, PLUGIN_VERSION);
     if (switchedTo) {

@@ -31,7 +31,8 @@ describe('棱镜宝书内部发行约束', () => {
     const settings = read('src/pages/settings/index.vue');
     expect(settings).not.toContain('内部版'); expect(settings).toContain('INTERNAL_UPDATE_NOTICE');
     expect(INTERNAL_UPDATE_NOTICE).toContain('管理扩展'); expect(INTERNAL_UPDATE_NOTICE).toContain('自动刷新酒馆');
-    expect(settings).toContain('checkForUpdate(true)'); expect(settings).toContain('openUpdateDialog');
+    expect(settings).toContain('@click="checkUpdateNow"'); expect(settings).toContain('openUpdateDialog');
+    expect(read('src/memory/update.ts')).toContain('checkForUpdate(true)');
     expect(read('src/App.vue')).toContain('<UpdateDialog />');
     expect(read('NOTICE.md')).toContain('https://github.com/baibai-git/ST-BaiBai-Book');
     expect(read('NOTICE.md')).toContain('不重新许可第三方代码');

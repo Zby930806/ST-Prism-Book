@@ -2,12 +2,14 @@
 /**
  * 更新窗口：有新版本时显示版本号和更新说明，「立即更新」后由酒馆拉取新版本并自动刷新页面；
  * 刷新后再用「更新完成」窗口列出这次更新的内容（读本机 README，见 update.ts 的 announceUpdated）。
- * 酒馆连不上安装来源时，改由「改用线路」窗口从另一条线路（GitHub 或码云）重新安装。
+ * 酒馆连不上安装来源时，改由「改用线路」窗口从另一条线路（GitHub 或码云）重新安装；
+ * 网络恢复后点「重新检查」，让酒馆再连一次安装来源，连上了就能照常更新。
  * 挂在 App 上，打开宝书时自动弹出一次（见 update.ts 的 showUpdateDialogOnce），设置页的「更新」也打开它。
  */
 import ModalShell from '@/components/ModalShell.vue';
 import UpdateNotes from '@/components/UpdateNotes.vue';
 import {
+  checkUpdateNow,
   closeSwitchDialog,
   closeUpdateDialog,
   closeUpdatedDialog,
@@ -31,7 +33,8 @@ const text = computed(() => {
   const source = updateState.line ? LINE_LABEL[updateState.line] : '安装来源';
   return {
     switchButton: spaced(`改从${target}安装…`),
-    unreachable: spaced(`酒馆服务器连不上${source}，没法直接更新。可以改从${target}重新安装最新版本：两边内容相同，聊天记录、记忆和设置都不受影响，之后检查和更新都走${target}。`),
+    unreachable: spaced(`酒馆服务器连不上${source}，没法直接更新。可以改从${target}重新安装最新版本：两边内容相同，聊天记录、记忆和设置都不受影响，之后检查和更新都走${target}。网络恢复后，也可以点「重新检查」再照常更新。`),
+    stillUnreachable: spaced(`酒馆服务器还是连不上${source}，可以改从${target}安装。`),
     changelog: spaced(`在${updateState.changelogUrl.includes('gitee.com') ? '码云' : 'GitHub'}上查看更新记录`),
   };
 });
@@ -58,6 +61,12 @@ async function update() {
   } catch {
     /* 失败原因已写进 updateState.error，显示在窗口里 */
   }
+}
+
+/* 酒馆连不上安装来源时：网络恢复后让酒馆再连一次；还是连不上就提示一句，窗口照旧 */
+async function recheck() {
+  const result = await checkUpdateNow();
+  if (result === 'available' && updateState.sourceUnreachable) toast(text.value.stillUnreachable, 'warning');
 }
 
 async function switchTo(target: UpdateLine) {
@@ -88,11 +97,19 @@ async function switchTo(target: UpdateLine) {
     <template #footer>
       <button class="bbs-btn" type="button" :disabled="updateState.updating" @click="closeUpdateDialog">以后再说</button>
       <button
+        v-if="updateState.sourceUnreachable"
+        class="bbs-btn"
+        type="button"
+        :disabled="updateState.checking || updateState.updating"
+        title="让酒馆再连一次安装来源"
+        @click="recheck"
+      >{{ updateState.checking ? '检查中…' : '重新检查' }}</button>
+      <button
         v-if="updateState.sourceUnreachable || updateState.offerSwitch"
         class="bbs-btn"
         :class="{ 'bbs-btn-primary': updateState.sourceUnreachable }"
         type="button"
-        :disabled="updateState.updating"
+        :disabled="updateState.checking || updateState.updating"
         @click="openSwitchDialog()"
       >{{ text.switchButton }}</button>
       <button v-if="!updateState.sourceUnreachable" class="bbs-btn bbs-btn-primary" type="button" :disabled="updateState.updating" @click="update">

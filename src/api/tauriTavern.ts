@@ -16,6 +16,12 @@
  * 3. 原因是 TT 按界面语言写好的一段话:网络问题是固定的开头(见 NETWORK_LEADS),后面是处理建议和「请求地址: …」;
  *    服务商的报错多为「<服务商> endpoint failed with status N: 原话」,400、401、403 只有原话,用 200 报的错是「<服务商>: 原话」;
  *    上下文超长是「model.context_overflow: 原话」,服务商的回复不是有效 JSON 是「model.upstream_invalid_response: …」。
+ *
+ * 另有两处与请求无关:
+ * - 任何失败的后端命令(限流、取消、冲突除外)都会让 TT 在页面里弹一条红色的「后端错误」,调用方关不掉;
+ *   扩展的版本检查也算(见 memory/update.ts 的 rememberedUnreachable)。
+ * - 导出:没挂到页面上的 <a download> 的 click() 由 TT 接走另存。2.4 起桌面版和安卓弹「另存为」、iOS 弹分享窗口,
+ *   取消就不保存、也不提示;更早的版本直接存进下载目录。保存好后 TT 弹「导出完成」。本插件拿不到结果,只能说明怎么确认(TT_EXPORT_HINT)。
  */
 
 import { ApiError, apiFailure, classifyHttpFailure, invalidResponse, networkFailure, sanitizeDetail } from './errors';
@@ -25,6 +31,9 @@ export function onTauriTavern(): boolean {
   const g = globalThis as { __TAURI_RUNNING__?: unknown; __TAURITAVERN__?: unknown };
   return g.__TAURI_RUNNING__ === true || (!!g.__TAURITAVERN__ && typeof g.__TAURITAVERN__ === 'object');
 }
+
+/** TT 酒馆里导出后的说明:文件交给 TT 之后,存没存要看用户在 TT 的窗口里怎么选。 */
+export const TT_EXPORT_HINT = '如果弹出了窗口，在窗口里选好保存位置；看到 TT 酒馆的「导出完成」提示就是保存好了。';
 
 /** 发给酒馆自己的请求(站内路径或同源地址)。TT 里这些由页面内的路由处理,发给服务商的直连请求不经过它。 */
 export function hostRequestUrl(url: string): boolean {

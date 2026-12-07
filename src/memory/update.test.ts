@@ -39,6 +39,10 @@ const README = `# 棱镜宝书
 const NEW_RELEASE = { 'manifest.json': JSON.stringify({ version: '99.0.0' }), 'README.md': README };
 /** 酒馆的 git fetch 连不上 GitHub 时返回的报错 */
 const FETCH_ERROR = `Server Error: fatal: unable to access '${REPO_URL}/': Failed to connect to github.com port 443 after 21045 ms: Couldn't connect to server`;
+/** TT 酒馆连不上安装来源时检查接口回的报错:原因加上它没连上的那个请求地址(仓库地址后面跟着 /info/refs) */
+const TT_FETCH_ERROR = '连接目标服务失败：当前网络、VPN、代理或接口地址可能暂时不可用。 (https://github.com/Zby930806/ST-Prism-Book/info/refs)';
+const TT_GITEE_ERROR = TT_FETCH_ERROR.replace('https://github.com/Zby930806/ST-Prism-Book', GITEE_URL);
+const UNREACHABLE_KEY = 'bbs.update.hostUnreachable';
 
 interface Routes {
   discover?: unknown;
@@ -182,6 +186,17 @@ describe('版本号与更新说明', () => {
     expect(repoInError(`fatal: repository ${GITEE_URL}.git/: not found`)).toEqual({ host: 'gitee', repo: 'ljbs1106/ST-Prism-Book' });
     expect(repoInError('Server Error: block timeout reached')).toBeNull();
     expect(repoInError('see https://git-scm.com/docs and https://github.com/someone/Fork.git')).toEqual({ host: 'github', repo: 'someone/Fork' });
+  });
+
+  it('从 TT 酒馆的报错（没连上的请求地址）里认出安装来源', async () => {
+    const { repoInError } = await load();
+    const gitee = { host: 'gitee', repo: 'ljbs1106/ST-Prism-Book' };
+    expect(repoInError(TT_FETCH_ERROR)).toEqual({ host: 'github', repo: 'Zby930806/ST-Prism-Book' });
+    expect(repoInError(TT_GITEE_ERROR)).toEqual(gitee);
+    // TT 自己弹的「后端错误」里是英文原话
+    expect(repoInError(`Failed to get extension version: Could not connect to the target service. (${GITEE_URL}/info/refs)`)).toEqual(gitee);
+    expect(repoInError(`${GITEE_URL}.git/info/refs?service=git-upload-pack`)).toEqual(gitee);
+    expect(repoInError(`POST ${GITEE_URL}.git/git-upload-pack failed`)).toEqual(gitee);
   });
 
   it('码云接口返回的 base64 文件解码成文本（含中文）', async () => {
@@ -433,6 +448,163 @@ describe('酒馆连不上安装来源时从另一条线路查', () => {
     const { checkForUpdate } = await load();
     expect(await checkForUpdate()).toBe('failed');
     expect(external(fetch)).toEqual([]);
+  });
+
+  it('原版酒馆连不上时不出声：每次照常让酒馆去查，不记也不看「没连上」的记录', async () => {
+    stubFetch({ versionText: FETCH_ERROR, gitee: NEW_RELEASE });
+    expect(await (await load()).checkForUpdate()).toBe('available');
+    expect(storage.has(UNREACHABLE_KEY)).toBe(false);
+    storage.set(UNREACHABLE_KEY, JSON.stringify({ at: Date.now(), source: 'github', version: PLUGIN_VERSION }));
+    const fetch = stubFetch({ versionText: FETCH_ERROR, gitee: NEW_RELEASE });
+    expect(await (await load()).checkForUpdate()).toBe('available');
+    expect(urls(fetch)).toContain('/api/extensions/version');
+  });
+});
+
+describe('TT 酒馆连不上安装来源时（每连不上一次它都弹「后端错误」）', () => {
+  const SAME_VERSION = { 'manifest.json': JSON.stringify({ version: PLUGIN_VERSION }) };
+  const hostChecks = (fetch: ReturnType<typeof stubFetch>) => urls(fetch).filter(url => url === '/api/extensions/version').length;
+
+  beforeEach(() => {
+    vi.stubGlobal('__TAURI_RUNNING__', true);
+  });
+
+  it('认出安装来源是码云，改从 GitHub 查；记下没连上，一天内的自动检查不再让酒馆去连，直接由浏览器查', async () => {
+    vi.useFakeTimers();
+    let fetch = stubFetch({ versionText: TT_GITEE_ERROR, raw: NEW_RELEASE });
+    const first = await load();
+    expect(await first.checkForUpdate()).toBe('available');
+    expect(first.updateState).toMatchObject({ line: 'gitee', sourceUnreachable: true, latest: '99.0.0' });
+    expect(external(fetch)[0]).toMatch(/^https:\/\/raw\.githubusercontent\.com\/Zby930806\/ST-Prism-Book\//);
+    expect(JSON.parse(storage.get(UNREACHABLE_KEY)!)).toMatchObject({ source: 'gitee', version: PLUGIN_VERSION });
+    // 刷新页面:有新版本时检查结论不沿用,但这次不让酒馆去连,结论相同
+    fetch = stubFetch({ versionText: TT_GITEE_ERROR, raw: NEW_RELEASE });
+    const second = await load();
+    expect(await second.checkForUpdate()).toBe('available');
+    expect(hostChecks(fetch)).toBe(0);
+    expect(second.updateState).toMatchObject({ line: 'gitee', sourceUnreachable: true, latest: '99.0.0' });
+    expect(second.updateState.changelogUrl).toBe('https://github.com/Zby930806/ST-Prism-Book/blob/main/CHANGELOG.md');
+    // 过了一天照常让酒馆去连
+    vi.advanceTimersByTime(second.HOST_RETRY_INTERVAL_MS);
+    fetch = stubFetch({ versionText: TT_GITEE_ERROR, raw: NEW_RELEASE });
+    expect(await (await load()).checkForUpdate()).toBe('available');
+    expect(hostChecks(fetch)).toBe(1);
+  });
+
+  it('已是最新时，过了 3 小时的自动检查仍由浏览器查，不让酒馆去连', async () => {
+    vi.useFakeTimers();
+    stubFetch({ versionText: TT_FETCH_ERROR, gitee: SAME_VERSION });
+    const first = await load();
+    expect(await first.checkForUpdate()).toBe('up-to-date');
+    vi.advanceTimersByTime(first.UPDATE_CHECK_INTERVAL_MS);
+    const fetch = stubFetch({ versionText: TT_FETCH_ERROR, gitee: SAME_VERSION });
+    const later = await load();
+    expect(await later.checkForUpdate()).toBe('up-to-date');
+    expect(hostChecks(fetch)).toBe(0);
+    expect(external(fetch).every(url => url.startsWith('https://gitee.com/api/v5/repos/ljbs1106/ST-Prism-Book/contents/'))).toBe(true);
+    expect(later.updateState).toMatchObject({ line: 'github', sourceUnreachable: true });
+  });
+
+  it('手动检查照常让酒馆去连；连上了就清掉记录，之后的自动检查照常', async () => {
+    storage.set(UNREACHABLE_KEY, JSON.stringify({ at: Date.now(), source: 'gitee', version: PLUGIN_VERSION }));
+    let fetch = stubFetch({ version: { ...behind, remoteUrl: GITEE_URL }, gitee: NEW_RELEASE });
+    const { checkForUpdate, updateState } = await load();
+    expect(await checkForUpdate(true)).toBe('available');
+    expect(hostChecks(fetch)).toBe(1);
+    expect(updateState).toMatchObject({ line: 'gitee', sourceUnreachable: false });
+    expect(storage.has(UNREACHABLE_KEY)).toBe(false);
+    fetch = stubFetch({ version: { ...behind, remoteUrl: GITEE_URL }, gitee: NEW_RELEASE });
+    await (await load()).checkForUpdate();
+    expect(hostChecks(fetch)).toBe(1);
+  });
+
+  it('手动检查时还是连不上：照样由浏览器查，记录的时间往后顺延', async () => {
+    vi.useFakeTimers();
+    storage.set(UNREACHABLE_KEY, JSON.stringify({ at: Date.now(), source: 'github', version: PLUGIN_VERSION }));
+    vi.advanceTimersByTime(60_000);
+    const fetch = stubFetch({ versionText: TT_FETCH_ERROR, gitee: NEW_RELEASE });
+    const { checkForUpdate, updateState } = await load();
+    expect(await checkForUpdate(true)).toBe('available');
+    expect(hostChecks(fetch)).toBe(1);
+    expect(updateState).toMatchObject({ line: 'github', sourceUnreachable: true });
+    expect(JSON.parse(storage.get(UNREACHABLE_KEY)!)).toMatchObject({ at: Date.now(), source: 'github' });
+  });
+
+  it('换了版本（在别处更新过）后记录作废，照常让酒馆去连', async () => {
+    storage.set(UNREACHABLE_KEY, JSON.stringify({ at: Date.now(), source: 'github', version: '0.0.1' }));
+    const fetch = stubFetch({ version: { ...behind, isUpToDate: true } });
+    expect(await (await load()).checkForUpdate()).toBe('up-to-date');
+    expect(hostChecks(fetch)).toBe(1);
+    expect(storage.has(UNREACHABLE_KEY)).toBe(false);
+  });
+
+  it('安装来源是别人的仓库、又连不上时，一天内的自动检查直接算没查成，不再让酒馆去连', async () => {
+    stubFetch({ versionText: '连接目标服务失败。 (https://github.com/someone/Fork/info/refs)', gitee: NEW_RELEASE, raw: NEW_RELEASE });
+    expect(await (await load()).checkForUpdate()).toBe('failed');
+    const fetch = stubFetch({ gitee: NEW_RELEASE, raw: NEW_RELEASE });
+    expect(await (await load()).checkForUpdate()).toBe('failed');
+    expect(urls(fetch)).toEqual(['/api/extensions/discover']);
+  });
+
+  it('在宝书里更新成功后清掉记录', async () => {
+    vi.useFakeTimers();
+    storage.set(UNREACHABLE_KEY, JSON.stringify({ at: Date.now(), source: 'github', version: PLUGIN_VERSION }));
+    stubFetch({ update: { isUpToDate: false } });
+    expect(await (await load()).performUpdate()).toBe('updated');
+    expect(storage.has(UNREACHABLE_KEY)).toBe(false);
+  });
+
+  it('改用另一条线路装好后清掉记录', async () => {
+    vi.useFakeTimers();
+    storage.set(UNREACHABLE_KEY, JSON.stringify({ at: Date.now(), source: 'github', version: PLUGIN_VERSION }));
+    stubFetch({ gitee: SAME_VERSION });
+    await (await load()).switchLine('gitee');
+    expect(storage.has(UNREACHABLE_KEY)).toBe(false);
+  });
+});
+
+describe('手动检查（设置页的「检查更新」、更新窗口的「重新检查」）', () => {
+  it('有新版本时打开更新窗口，不另外提示', async () => {
+    stubFetch({ version: behind, raw: NEW_RELEASE });
+    const { checkUpdateNow, toast, updateState } = await load();
+    expect(await checkUpdateNow()).toBe('available');
+    expect(updateState.dialogOpen).toBe(true);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('已是最新时提示一句，开着的更新窗口随之关掉；酒馆连不上时说明这次是浏览器从哪条线路查的', async () => {
+    stubFetch({ version: { ...behind, isUpToDate: true } });
+    let loaded = await load();
+    loaded.openUpdateDialog();
+    expect(await loaded.checkUpdateNow()).toBe('up-to-date');
+    expect(loaded.updateState.dialogOpen).toBe(false);
+    expect(loaded.toast.mock.calls).toEqual([[`已经是最新版本 v${PLUGIN_VERSION}。`, 'success']]);
+    stubFetch({ versionText: FETCH_ERROR, gitee: { 'manifest.json': JSON.stringify({ version: PLUGIN_VERSION }) } });
+    loaded = await load();
+    expect(await loaded.checkUpdateNow()).toBe('up-to-date');
+    expect(loaded.toast.mock.calls).toEqual([[`已经是最新版本 v${PLUGIN_VERSION}。酒馆服务器连不上 GitHub，这次是浏览器从码云查的；有新版本时，可以改从码云安装。`, 'success']]);
+  });
+
+  it.each([
+    ['手动复制安装', { version: { currentBranchName: '', currentCommitHash: '', isUpToDate: true, remoteUrl: '' } }, '手动复制的文件'],
+    ['安装来源是原版柏宝书', { version: { ...behind, remoteUrl: 'https://github.com/baibai-git/ST-BaiBai-Book' } }, '原版柏宝书的仓库'],
+    ['酒馆的扩展列表里找不到', { discover: [{ type: 'local', name: 'third-party/Other' }] }, '没有找到棱镜宝书的安装目录'],
+  ] as const)('%s时说明不能在宝书里更新的原因', async (_name, routes, reason) => {
+    stubFetch({ ...routes, raw: {} });
+    const { checkUpdateNow, toast } = await load();
+    expect(await checkUpdateNow()).toBe('unsupported');
+    expect(toast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(reason), 'warning');
+  });
+
+  it('没查成时提示失败，上次的结论和开着的更新窗口都不动', async () => {
+    stubFetch({ version: behind, raw: {} });
+    const { checkForUpdate, checkUpdateNow, openUpdateDialog, toast, updateState } = await load();
+    await checkForUpdate();
+    openUpdateDialog();
+    stubFetch({ versionText: FETCH_ERROR, raw: null, gitee: null, jsdelivr: null });
+    expect(await checkUpdateNow()).toBe('failed');
+    expect(toast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('检查更新失败'), 'error');
+    expect(updateState).toMatchObject({ available: true, dialogOpen: true });
   });
 });
 

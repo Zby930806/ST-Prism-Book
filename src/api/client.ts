@@ -45,7 +45,41 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** 仅流式请求:每次非空文本增量后传入累计原文(未 trim),而非单个片段。 */
   onDelta?: (text: string) => void;
+  /** 只读观察(摘要失败诊断用):发出前、收到响应、读完回复时各通知一次;观察器出错不影响请求。 */
+  onResponse?: ResponseObserver;
 }
+
+/** 一次请求的基本情况:是否流式、酒馆返回的 HTTP 状态、回复里的结束原因等。不含地址、密钥、请求头和内容。 */
+export interface ResponseInfo {
+  stream: boolean;
+  status?: number;
+  finishReason?: string;
+  /** 发出前:实际发出的请求里与排查有关的几项 */
+  sent?: SentInfo;
+  /** 读完回复后:服务商报告的输出 token 数、有没有收到思考内容、正文长度 */
+  outputTokens?: number;
+  sawReasoning?: boolean;
+  textChars?: number;
+  /** 流式回复怎么结束的:收到 [DONE]、连接直接结束、不是 SSE 而是整段 JSON */
+  streamEnd?: SseEnd;
+}
+export type ResponseObserver = (info: ResponseInfo) => void;
+
+/** 发出的请求:消息条数、末尾的预填充发没发、最大输出、自定义请求体里的参数名、「排除参数」、思考强度。 */
+export interface SentInfo {
+  messages: number;
+  prefill: boolean;
+  maxTokens?: number;
+  /** 自定义请求体里实际发出的参数名(不含思考强度下拉生成的 reasoning_effort) */
+  params: string[];
+  excluded: string[];
+  /** 思考强度下拉的设置值,没设是空串 */
+  effort: string;
+  /** 实际发出的 reasoning_effort(来自下拉或自定义请求体,同名时自定义的为准);没发出是空串 */
+  effortSent: string;
+}
+
+type SseEnd = 'done' | 'eof' | 'json';
 
 function validTimeoutSec(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -305,15 +339,38 @@ async function requestCompletionAtUrl(
   const maxTokens = sentMaxTokens(channel, custom);
 
   const timeoutSec = validTimeoutSec(channel.timeoutSec);
+  // 诊断信息只在有观察器时才整理;整理或观察器出错都吞掉,不影响请求
+  const observe = (make: () => ResponseInfo) => {
+    if (!opts.onResponse) return;
+    try { opts.onResponse(make()); } catch { /* 诊断出错不能影响请求 */ }
+  };
+  const sentInfo = (): SentInfo => {
+    let sentBody: Record<string, unknown> = {};
+    if (typeof body.custom_include_body === 'string') {
+      try { sentBody = JSON.parse(body.custom_include_body) as Record<string, unknown>; } catch { /* 自己生成的 JSON,读不出就不列 */ }
+    }
+    const effortSent = sentBody.reasoning_effort;
+    return {
+      messages: outMessages.length,
+      prefill: outMessages[outMessages.length - 1]?.role === 'assistant',
+      maxTokens,
+      params: Object.keys(sentBody).filter(name => Object.prototype.hasOwnProperty.call(custom.body, name)),
+      excluded: (channel.excludeParams ?? []).map(p => p.trim()).filter(Boolean),
+      effort: channel.reasoningEffort?.trim() ?? '',
+      effortSent: effortSent === undefined ? '' : typeof effortSent === 'string' ? effortSent.trim() : String(effortSent),
+    };
+  };
   // 流式请求按空闲时长计时(见 withTimeout),非流式按整次请求计时
   return withTimeout(timeoutSec, opts.signal, 'API 请求', async control => {
     const { signal } = control;
+    observe(() => ({ stream, sent: sentInfo() }));
     const resp = await fetchHost(GENERATE_URL, {
       method: 'POST',
       headers: ctx.getRequestHeaders(),
       body: JSON.stringify(body),
       signal,
     });
+    observe(() => ({ stream, status: resp.status }));
 
     if (!resp.ok) {
       const text = await resp.text().catch(() => '');
@@ -324,6 +381,7 @@ async function requestCompletionAtUrl(
     if (stream) {
       control.touch(); // 服务商已开始响应
       const reply = await readSseContent(resp, signal, opts.onDelta, control);
+      observe(() => ({ stream, status: resp.status, ...replyInfo(reply), streamEnd: reply.end }));
       return finishReply(reply.text, { ...reply.meta, maxTokens });
     }
 
@@ -338,8 +396,14 @@ async function requestCompletionAtUrl(
     if (tauri) throw tauri;
     if (data?.error) throw envelopeFailure(data);
     const reply = parseCompletion(data);
+    observe(() => ({ stream, status: resp.status, ...replyInfo(reply) }));
     return finishReply(reply.text, { ...reply.meta, maxTokens });
   }, stream);
+}
+
+/** 读完的回复里给诊断的几项(不含正文)。 */
+function replyInfo(reply: { text: string; meta: ReplyMeta }): Pick<ResponseInfo, 'finishReason' | 'outputTokens' | 'sawReasoning' | 'textChars'> {
+  return { finishReason: reply.meta.finishReason, outputTokens: reply.meta.outputTokens, sawReasoning: !!reply.meta.sawReasoning, textChars: reply.text.length };
 }
 
 /**
@@ -397,13 +461,14 @@ function parseCompletion(data: any): { text: string; meta: ReplyMeta } {
  * ST 的 generate 端点在 stream=true 时透传上游 SSE:每行 `data: {json}`,以 `data: [DONE]` 结束。
  * 有的中转无视 stream 直接回整段 JSON,或把错误写成普通 JSON;没有任何 data 行时按整体 JSON 处理。
  * progress:每读到一段数据就通知超时控制重新计时,并记下已拼好的正文(超时时作为 partial)。
+ * end 只给诊断看:收到 [DONE]、连接直接结束,还是根本不是 SSE(整段 JSON)。
  */
 async function readSseContent(
   resp: Response,
   signal: AbortSignal,
   onDelta?: (text: string) => void,
   progress?: Pick<TimeoutControl, 'touch' | 'partial'>,
-): Promise<{ text: string; meta: ReplyMeta }> {
+): Promise<{ text: string; meta: ReplyMeta; end: SseEnd }> {
   const reader = resp.body?.getReader();
   if (!reader) {
     // 无法流式读取(理论上不会):退回当作整体 JSON 处理
@@ -415,7 +480,7 @@ async function readSseContent(
     const reply = data ? parseCompletion(data) : { text: '', meta: {} };
     if (reply.text) onDelta?.(reply.text);
     signal.throwIfAborted();
-    return reply;
+    return { ...reply, end: 'json' };
   }
   const decoder = new TextDecoder();
   let buf = '';
@@ -470,7 +535,7 @@ async function readSseContent(
     return false;
   };
 
-  const finish = (): { text: string; meta: ReplyMeta } => {
+  const finish = (end: SseEnd): { text: string; meta: ReplyMeta; end: SseEnd } => {
     if (!sawData && plain.trim()) {
       let data: any = null;
       try { data = JSON.parse(plain); } catch { /* 不是 JSON:当作空流处理 */ }
@@ -480,10 +545,10 @@ async function readSseContent(
       if (data) {
         const reply = parseCompletion(data);
         if (reply.text) onDelta?.(reply.text);
-        return reply;
+        return { ...reply, end: 'json' };
       }
     }
-    return { text: out.trim(), meta };
+    return { text: out.trim(), meta, end };
   };
 
   try {
@@ -504,8 +569,8 @@ async function readSseContent(
         reachedEof = true;
         // flush 解码器并消费尾行,即使上游在 EOF 前没有发送换行。
         buf += decoder.decode();
-        if (buf) readLine(buf);
-        return finish();
+        if (buf && readLine(buf)) return finish('done');
+        return finish('eof');
       }
       // 收到任何数据(正文、思考增量、SSE 注释或心跳)都说明连接还活着,重新计算空闲时长
       if (value?.length) progress?.touch();
@@ -514,7 +579,7 @@ async function readSseContent(
       const lines = buf.split('\n');
       buf = lines.pop() ?? '';
       for (const line of lines) {
-        if (readLine(line)) return finish();
+        if (readLine(line)) return finish('done');
       }
     }
   } finally {
@@ -721,7 +786,7 @@ function testWarning(e: unknown): string {
   if (!(e instanceof ApiError)) return '';
   if (e.kind === 'truncated') return `连接正常，但测试回复被截断：${e.hint}`;
   if (e.kind === 'filtered') return '连接正常，但测试回复被服务商的内容审核拦截了。';
-  if (e.kind === 'empty') return `连接正常，但${e.title}。`;
+  if (e.kind === 'empty') return `连接正常，但${/^[A-Za-z0-9]/.test(e.title) ? ' ' : ''}${e.title}。`;
   return '';
 }
 

@@ -17,6 +17,7 @@ import { continuityNoteText } from '@/memory/continuity';
 import { engineState, resummarizeNow, resummaryHold, syncHiddenNow } from '@/memory/engine';
 import { estimateInjectionTokenBreakdown, refreshInjection, type ViewNode } from '@/memory/inject';
 import { derivedMeta, memory, recomputeDerived } from '@/memory/store';
+import { summaryDiagnosticFor } from '@/memory/summaryDiagnostic';
 import { recallDebug } from '@/memory/vector/debug';
 import { buildConfirmedInjection } from '@/notes/service';
 import { buildOutlineInjection } from '@/outline/service';
@@ -25,6 +26,7 @@ import { toast } from '@/st/toast';
 import { computed, nextTick, onUnmounted, provide, ref, watch } from 'vue';
 import BatchBackfillDialog from './BatchBackfillDialog.vue';
 import CompatibilityNotice from './CompatibilityNotice.vue';
+import FailureDiagnostic from './FailureDiagnostic.vue';
 import OutlineSection from './OutlineSection.vue';
 import PendingFloors from './PendingFloors.vue';
 import RebuildDialog from './RebuildDialog.vue';
@@ -47,6 +49,7 @@ const page = createSummaryPage();
 provide(SUMMARY_PAGE, page);
 const { editingBlocked, allowMemoryEdit, hasLeaf, isTouch, pendingFloors } = page;
 const summaryFailure = computed(() => summaryErrorPresentation(engineState.lastError, engineState.lastFailure));
+const summaryDiagnostic = computed(() => summaryDiagnosticFor(engineState.lastError));
 
 /* ============ 立即总结 ============
  * 手动触发一次「检测是否达阈值 → 达到就总结(可连锁多层)」。结果用一句临时提示反馈。 */
@@ -370,9 +373,10 @@ onUnmounted(() => {
     <div v-if="engineState.lastError" class="bbs-callout is-danger bbs-summary-failure" role="alert">
       <strong class="bbs-callout-title">{{ summaryFailure.title }}</strong>
       <span v-if="summaryFailure.help" class="bbs-callout-help">{{ summaryFailure.help }}</span>
-      <details v-if="summaryFailure.details">
-        <summary>{{ summaryFailure.detailsLabel }}</summary>
-        <p>{{ summaryFailure.details }}</p>
+      <details v-if="summaryFailure.details || summaryDiagnostic">
+        <summary>{{ summaryFailure.detailsLabel || '查看诊断' }}</summary>
+        <p v-if="summaryFailure.details">{{ summaryFailure.details }}</p>
+        <FailureDiagnostic v-if="summaryDiagnostic" :diagnostic="summaryDiagnostic" />
       </details>
     </div>
 

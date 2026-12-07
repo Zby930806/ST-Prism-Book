@@ -3,6 +3,7 @@
 import Collapsible from '@/components/Collapsible.vue';
 import Icon from '@/components/Icon.vue';
 import IconButton from '@/components/IconButton.vue';
+import { onTauriTavern, TT_EXPORT_HINT } from '@/api/tauriTavern';
 import { toast } from '@/st/toast';
 import { versionedAssetUrl } from '@/version';
 
@@ -44,7 +45,8 @@ function exportPublicApiDocument() {
   anchor.href = versionedAssetUrl('../PUBLIC_API.md', import.meta.url);
   anchor.download = 'ST-Prism-Book-PUBLIC_API.md';
   anchor.click();
-  toast('公共接口文档已导出', 'success');
+  if (onTauriTavern()) toast(`公共接口文档已交给 TT 酒馆保存。${TT_EXPORT_HINT}`, 'info');
+  else toast('公共接口文档已导出', 'success');
 }
 </script>
 
