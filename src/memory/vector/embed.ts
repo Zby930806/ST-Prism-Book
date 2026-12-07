@@ -12,6 +12,7 @@
 import type { VectorEndpoint } from '@/api/settings';
 import { resolveVectorModel } from '@/api/settings';
 import { classifyHttpFailure, describeFailure, networkFailure, timeoutFailure, type ApiError } from '@/api/errors';
+import { hostRequestUrl, isAbortError, onTauriTavern, tauriCancelled, tauriFailureResponse } from '@/api/tauriTavern';
 import { runtimeEndpoint } from './params';
 
 /**
@@ -48,6 +49,31 @@ export async function vectorHttpFailure(label: string, resp: Response): Promise<
 export const RETRY_BACKOFF_MS = 800;
 
 /**
+ * TT 酒馆里读酒馆自己的回复(见 api/tauriTavern.ts)。用读取器逐段读:正文流出错时 Chromium 的 text() 只报 Failed to fetch,
+ * 读取器拿得到 TT 写的原因。取消请求时 TT 正常结束正文流而不是报错,读完后再看一眼是否已经取消,
+ * 免得把半截正文当成完整的回复。
+ */
+async function readHostBody(resp: Response, signal: AbortSignal): Promise<string> {
+  let text = '';
+  if (resp.body) {
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      text += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  signal.throwIfAborted();
+  return text;
+}
+
+/**
  * 带超时 + 自动重试的 fetch。向量上游常挂住不返回,裸 fetch 会一直干等——
  * 每次尝试都套一个 AbortController + 定时器,超时即中断;读取响应正文也计入同一次超时。
  * 失败按类型决定是否重试:
@@ -70,6 +96,8 @@ export async function fetchWithTimeoutRetry(
   const retries = typeof opts.retries === 'number' && Number.isFinite(opts.retries) ? Math.max(0, Math.floor(opts.retries)) : 0;
   const retryOnTimeout = opts.retryOnTimeout !== false;
   const maxAttempts = 1 + retries;
+  // TT 酒馆里发给酒馆自己的请求(查询重写经后端转发):正文的读法和出错时的处理不同,见 readHostBody 和下面的 catch
+  const tauriHost = onTauriTavern() && hostRequestUrl(url);
   let lastErr: unknown;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -86,14 +114,15 @@ export async function fetchWithTimeoutRetry(
     const onExternalAbort = () => ctrl.abort();
     externalSignal?.addEventListener('abort', onExternalAbort);
 
+    let resp: Response | undefined;
     try {
-      const resp = await fetch(url, { ...init, signal: ctrl.signal });
+      resp = await fetch(url, { ...init, signal: ctrl.signal });
       // 5xx / 429 且还有重试机会 → 重试;其余(含 4xx)交调用方处理
       if ((resp.status >= 500 || resp.status === 429) && attempt < maxAttempts - 1) {
         lastErr = vectorFailure(label, classifyHttpFailure({ status: resp.status, statusText: resp.statusText, direct: true }));
       } else {
         // 正文在超时计时内读完:服务商发了响应头却迟迟不发正文时,同样按超时处理
-        const body = await resp.text();
+        const body = tauriHost ? await readHostBody(resp, ctrl.signal) : await resp.text();
         const nullBody = resp.status === 204 || resp.status === 205 || resp.status === 304;
         const rebuilt = new Response(nullBody ? null : body, { status: resp.status, statusText: resp.statusText, headers: resp.headers });
         // 原响应没有 Content-Type 时保持没有(用字符串重建会被自动补上 text/plain):查询重写要靠有没有它
@@ -104,6 +133,13 @@ export async function fetchWithTimeoutRetry(
     } catch (e) {
       // 外部取消触发的 abort:立即抛,不重试
       if (externalSignal?.aborted && !timedOut) throw new EmbedError(`${label}已取消`, { kind: 'cancelled' });
+      // TT 酒馆里发给酒馆自己的请求(查询重写经后端转发),见 api/tauriTavern.ts:
+      //  - 我们没有取消、请求却以 AbortError 失败:是在「允许连接到自定义端点？」的提示里点了取消,重试只会再问一次;
+      //  - 已经有了响应、读正文时失败:TT 在流式开始后出错,原因在错误里。改写成它在流式开始前报错用的 502 正文,交调用方照常处理
+      if (!timedOut && tauriHost) {
+        if (!resp && isAbortError(e)) throw vectorFailure(label, tauriCancelled());
+        if (resp) return tauriFailureResponse(e);
+      }
       lastErr = timedOut
         ? vectorFailure(label, timeoutFailure('请求', timeoutSec))
         : vectorFailure(label, network(e instanceof Error ? e.message : String(e)));

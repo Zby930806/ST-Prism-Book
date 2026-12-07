@@ -51,6 +51,24 @@ function activeNow(): boolean {
   return enabled && engineActiveHere();
 }
 
+/**
+ * 这一楼的面板还在页面上。只看表里有没有记录不够:TT 酒馆会把楼层的 .mes 整个换成新节点
+ * (开了聊天虚拟化时随滚动撤下、挂回楼层,以及 /message-role、/message-name 等),
+ * 旧面板随旧节点离开页面,表里的记录就过时了。
+ */
+function isMounted(idx: number): boolean {
+  return mountedByFloor.get(idx)?.host.isConnected === true;
+}
+
+/** 卸掉表里记着的面板实例(不管它还在不在页面上)。 */
+function dropFloor(idx: number): void {
+  const m = mountedByFloor.get(idx);
+  if (!m) return;
+  m.app.unmount();
+  m.host.remove();
+  mountedByFloor.delete(idx);
+}
+
 /** 给某楼注入 FloorPanel(幂等)。 */
 function injectFloor(idx: number): void {
   const chat = getContext()?.chat ?? [];
@@ -58,8 +76,9 @@ function injectFloor(idx: number): void {
 
   const el = mesEl(idx);
   if (!el) return;
-  if (el.getAttribute(MARK_ATTR) === '1' && mountedByFloor.has(idx)) return; // 已挂
+  if (el.getAttribute(MARK_ATTR) === '1' && isMounted(idx)) return; // 已挂
 
+  dropFloor(idx);
   // 移除该楼可能残留的旧 host(mesid 复用/重渲)
   el.querySelectorAll(`.${HOST_CLASS}`).forEach(n => n.remove());
 
@@ -89,12 +108,7 @@ function injectFloor(idx: number): void {
 }
 
 function removeFloor(idx: number): void {
-  const m = mountedByFloor.get(idx);
-  if (m) {
-    m.app.unmount();
-    m.host.remove();
-    mountedByFloor.delete(idx);
-  }
+  dropFloor(idx);
   mesEl(idx)?.removeAttribute(MARK_ATTR);
 }
 
@@ -116,7 +130,7 @@ function scanMissing(): void {
   const chat = getContext()?.chat ?? [];
   document.querySelectorAll('.mes[mesid]').forEach(el => {
     const idx = Number((el as HTMLElement).getAttribute('mesid'));
-    if (Number.isFinite(idx) && isRealAiReply(chat[idx]) && !mountedByFloor.has(idx)) injectFloor(idx);
+    if (Number.isFinite(idx) && isRealAiReply(chat[idx]) && !isMounted(idx)) injectFloor(idx);
   });
 }
 
@@ -138,7 +152,7 @@ function onSwiped(idx: unknown): void {
   setTimeout(() => {
     if (!Number.isFinite(i)) return;
     // 翻页:叶子可能失效/换页,组件重读即可(host 不必重建)
-    if (!mountedByFloor.has(i)) injectFloor(i);
+    if (!isMounted(i)) injectFloor(i);
     bumpTick();
   }, 50);
 }
@@ -174,15 +188,12 @@ function startObserver(): void {
     obTimer = setTimeout(() => {
       obTimer = null;
       if (!activeNow()) return;
-      scanMissing();
-      // 校正:host 已从 DOM 脱离(被 ST 重建)但仍在表里 → 卸掉,清标记待补挂
+      // 先卸掉已脱离 DOM 的 host(楼层被酒馆重建或撤下),再补挂:同一楼的旧节点撤下、
+      // 新节点挂上可能落在同一次防抖里,之后不一定还有变动来触发下一次补挂
       for (const [idx, m] of mountedByFloor) {
-        if (!m.host.isConnected) {
-          m.app.unmount();
-          mountedByFloor.delete(idx);
-          mesEl(idx)?.removeAttribute(MARK_ATTR);
-        }
+        if (!m.host.isConnected) removeFloor(idx);
       }
+      scanMissing();
     }, 200);
   });
   observer.observe(chatEl, { childList: true, subtree: true });

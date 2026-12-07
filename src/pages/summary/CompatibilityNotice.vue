@@ -2,6 +2,7 @@
 /**
  * 旧记忆兼容提示：需要转换时给出说明和「备份并转换」，只读保护时列出原因；转换前另有确认框。
  * 只因总结引用了当前聊天里不存在的楼层而保护时(多为删除楼层后残留),提供「先导出、再清理残缺总结」。
+ * TT 酒馆还在读入没载入的回复分页时(见 memory/coldPages.ts)另有说明,不提供清理。
  */
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import { engineState } from '@/memory/engine';
@@ -26,6 +27,11 @@ const {
       <button class="bbs-btn bbs-btn-primary" type="button" :disabled="conversionBusy || engineState.running" @click="openConversionConfirm">{{ conversionBusy ? '正在转换…' : '备份并转换…' }}</button>
       <button v-if="backupConflict" class="bbs-btn" type="button" :disabled="conversionBusy || engineState.running" @click="openReplaceBackupConfirm">替换旧备份并转换…</button>
       <p v-if="engineState.running" class="bbs-compat-note">当前的摘要任务结束后才能转换。</p>
+    </template>
+    <template v-else-if="compatibilityState.coldPending">
+      <strong class="bbs-callout-title">{{ compatibilityState.coldError ? '没能读入 TT 酒馆未载入的回复分页' : '正在读入 TT 酒馆未载入的回复分页' }}</strong>
+      <p>TT 酒馆打开了「按需加载历史滑动」，部分楼层的其他回复分页还没载入，有总结引用的摘要可能就在那些分页上。读完会自动重新核对记忆；这期间补摘、全部重新摘要、总结、导入和编辑暂停，原数据不会改动。</p>
+      <p v-if="compatibilityState.coldError" class="bbs-compatibility-error" role="alert">读取失败：{{ compatibilityState.coldError }}。可以重新载入聊天再试；不要清理总结或全部重新摘要。</p>
     </template>
     <template v-else>
       <strong class="bbs-callout-title">旧记忆处于只读保护</strong>

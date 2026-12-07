@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { finalizeDelta } from './apply';
 import { parseSummaryResponse, SummaryResponseError } from './summaryResponse';
 import { renderSourceHints, type SourceExcerpt } from './sourceHints';
+import { createSourceEvidenceMatcher } from './sourceEvidence';
 import type { SummaryDelta } from './types';
 
 // 固定的虚构消息；不读取聊天。原句证据以改名为例(角色位置自 1.4.4 起不再要求原句)，每个合法引句都含新名字小A。
@@ -130,5 +131,37 @@ describe('改名原句与整段改写的伤情、无原句的位置同在一份�
     const { run, finalize } = request({ ...renamed('[M1-P1] 小A在**厨房'), update: [{ name: '小A', condition }] }, renderMaterial(messages), messages);
     expect(run).toThrow(SummaryResponseError);
     expect(finalize).not.toHaveBeenCalled();
+  });
+});
+
+describe('汉字、标点旁的空白(不用后行断言的写法)', () => {
+  // 旧写法用后行断言，iOS 16.4 以前的 Safari（TT 酒馆的手机版用它）不认；现在的写法在任何文本上都要与旧写法结果相同。
+  // 旧写法只在这里用字符串构造，免得测试文件里出现后行断言的正则字面量。
+  const before = new RegExp('(?<=[\\p{Script=Han}\\p{P}]) | (?=[\\p{Script=Han}\\p{P}])', 'gu');
+  const after = /([\p{Script=Han}\p{P}]) | (?=[\p{Script=Han}\p{P}])/gu;
+
+  it('随机文本上与旧写法结果相同（含连续空格、四字节汉字）', () => {
+    // 固定种子的伪随机数（mulberry32），每次跑的文本一样
+    let state = 20261207;
+    const random = (n: number) => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+    };
+    const alphabet = ['小', '甲', '𠀀', '，', '。', '「', '…', '!', '"', '-', '(', ',', '+', '$', '~', 'a', 'Z', '1', ' ', ' ', ' ', '　'];
+    for (let i = 0; i < 20000; i++) {
+      let text = '';
+      for (let length = random(16); length > 0; length--) text += alphabet[random(alphabet.length)];
+      expect(text.replace(after, '$1'), JSON.stringify(text)).toBe(text.replace(before, ''));
+      const collapsed = text.replace(/\s+/gu, ' ').trim();
+      expect(collapsed.replace(after, '$1'), JSON.stringify(collapsed)).toBe(collapsed.replace(before, ''));
+    }
+  });
+
+  it('引文比对:汉字和标点旁因缩进、折行多出的空白不算,拉丁单词之间的边界保留', () => {
+    const matches = createSourceEvidenceMatcher('他说：  now here 。\n  小 A 在 𠀀 厨房');
+    expect(matches('他说：now here。小A在𠀀厨房')).toBe(true);
+    expect(matches('nowhere')).toBe(false);
   });
 });

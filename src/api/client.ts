@@ -11,6 +11,10 @@ import {
 } from './errors';
 import { normalizeApiUrl as normalizeUrl } from './url';
 import { parseCustomHeaders, parseCustomRequest, type CustomRequest, type CustomRequestSource } from './customRequest';
+import {
+  classifyTauriFailure, errorText, isAbortError, isTauriErrorReply, onTauriTavern, tauriCancelled, tauriEnvelope, tauriErrorMessage,
+  tauriStreamFailure,
+} from './tauriTavern';
 
 export { ApiError } from './errors';
 
@@ -112,14 +116,32 @@ async function withTimeout<T>(
   }
 }
 
-/** fetch 本身抛出的 TypeError 只可能是浏览器连不上酒馆;取消与超时原样交给上层。 */
+/**
+ * fetch 本身抛出的 TypeError 只可能是浏览器连不上酒馆;取消与超时原样交给上层。
+ * TT 酒馆里我们没有取消、fetch 却以 AbortError 失败:是在「允许连接到自定义端点？」的提示里点了取消(见 tauriTavern.ts)。
+ */
 async function fetchHost(url: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(url, init);
   } catch (e) {
     if (e instanceof TypeError && !init.signal?.aborted) throw networkFailure(e.message, { toHost: true });
+    if (isAbortError(e) && !init.signal?.aborted && onTauriTavern()) throw tauriCancelled();
     throw e;
   }
+}
+
+/** TT 酒馆对 type: 'quiet' 的非流式请求、以及流式开始前报的错:502 + { error: { message, code?, category? } }。 */
+function tauriHostFailure(resp: Response, text: string): ApiError | null {
+  if (resp.status !== 502 || !onTauriTavern()) return null;
+  const failure = tauriEnvelope(text);
+  return failure ? classifyTauriFailure(failure) : null;
+}
+
+/** TT 酒馆的假回复(非流式回复或整段 JSON):正文是「[API 错误]」加原因。 */
+function tauriReplyFailure(data: any): ApiError | null {
+  if (!isTauriErrorReply(data?.id)) return null;
+  const choice = data?.choices?.[0];
+  return classifyTauriFailure({ message: tauriErrorMessage(textOf(choice?.message?.content) || textOf(choice?.delta?.content)) });
 }
 
 /**
@@ -187,6 +209,10 @@ function customRequestOf(channel: CustomRequestSource & { name?: string }): Cust
  * 对上游无影响:ST 服务端只在 tools 为非空数组时才转发 tool_choice
  * (src/endpoints/backends/chat-completions.js),本函数从不发 tools,该字段到不了服务商。
  *
+ * 在 TT 酒馆里另带 `type: 'quiet'`:没有它,TT 出错时回一条「[API 错误]」开头的假回复(HTTP 200),
+ * 会被当成模型的回答;带上后按错误返回(见 tauriTavern.ts)。原版酒馆不带,请求与以前相同。
+ * 它在「排除参数」之后加上,排除不掉;TT 不把它转给服务商。
+ *
  * (思考强度、tool_choice 两部分与柏宝绘 src/api/client.ts 的同名函数同源;自定义请求头、请求体是本插件加的。)
  */
 export function buildRequestBody(
@@ -236,6 +262,7 @@ export function buildRequestBody(
   // 注:固定路由字段(chat_completion_source/reverse_proxy 等)不应被删,但全凭用户填写,
   // 这里只做忠实剔除——文案会提示填采样参数名(temperature/max_tokens/...)。
   for (const key of excluded) delete body[key];
+  if (onTauriTavern()) body.type = 'quiet';
   return body;
 }
 
@@ -290,7 +317,7 @@ async function requestCompletionAtUrl(
 
     if (!resp.ok) {
       const text = await resp.text().catch(() => '');
-      throw classifyHttpFailure({ status: resp.status, statusText: resp.statusText, body: text });
+      throw tauriHostFailure(resp, text) ?? classifyHttpFailure({ status: resp.status, statusText: resp.statusText, body: text });
     }
 
     // 流式:按 SSE 增量拼接;非流式:直接解析 JSON。
@@ -307,6 +334,8 @@ async function requestCompletionAtUrl(
       if (e instanceof SyntaxError) throw invalidResponse(e.message);
       throw e;
     }
+    const tauri = tauriReplyFailure(data);
+    if (tauri) throw tauri;
     if (data?.error) throw envelopeFailure(data);
     const reply = parseCompletion(data);
     return finishReply(reply.text, { ...reply.meta, maxTokens });
@@ -380,6 +409,8 @@ async function readSseContent(
     // 无法流式读取(理论上不会):退回当作整体 JSON 处理
     const data = await resp.json().catch(() => null);
     signal.throwIfAborted();
+    const tauri = tauriReplyFailure(data);
+    if (tauri) throw tauri;
     if (data?.error) throw envelopeFailure(data);
     const reply = data ? parseCompletion(data) : { text: '', meta: {} };
     if (reply.text) onDelta?.(reply.text);
@@ -419,6 +450,10 @@ async function readSseContent(
     sawData = true;
     if (json?.error) throw classifyHttpFailure({ body: json });
     const choice = json?.choices?.[0];
+    // 旧版 TT 酒馆流式开始后出错时发来的假回复数据块(见 tauriTavern.ts)
+    if (isTauriErrorReply(json?.id)) {
+      throw tauriStreamFailure(tauriErrorMessage(textOf(choice?.delta?.content) || textOf(choice?.message?.content)), out);
+    }
     const delta = textOf(choice?.delta?.content) || textOf(choice?.message?.content) || textOf(choice?.text)
       || (json?.type === 'content_block_delta' ? textOf(json?.delta?.text) : '');
     if (textOf(choice?.delta?.reasoning_content) || textOf(choice?.delta?.reasoning)) meta.sawReasoning = true;
@@ -439,6 +474,8 @@ async function readSseContent(
     if (!sawData && plain.trim()) {
       let data: any = null;
       try { data = JSON.parse(plain); } catch { /* 不是 JSON:当作空流处理 */ }
+      const tauri = tauriReplyFailure(data);
+      if (tauri) throw tauri;
       if (data?.error) throw envelopeFailure(data);
       if (data) {
         const reply = parseCompletion(data);
@@ -452,7 +489,16 @@ async function readSseContent(
   try {
     signal.throwIfAborted();
     for (; ;) {
-      const { done, value } = await reader.read();
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        signal.throwIfAborted();
+        // TT 酒馆对 type: 'quiet' 的流式请求在流式开始后出错时,让读取直接失败,原因在错误信息里
+        if (onTauriTavern()) throw tauriStreamFailure(errorText(e), out);
+        throw e;
+      }
+      const { done, value } = chunk;
       signal.throwIfAborted();
       if (done) {
         reachedEof = true;
@@ -778,8 +824,19 @@ export async function fetchModels(
       if (e instanceof SyntaxError) throw invalidResponse(e.message);
       throw e;
     }
+    // TT 酒馆:在「允许连接到自定义端点？」的提示里点了取消
+    if (data?.cancelled === true && onTauriTavern()) throw tauriCancelled();
     // 酒馆的模型列表代理失败时只回 { error: true },不带状态码和原因。
+    // TT 酒馆另带 message(和 code、category):网络问题和地址跳转照它说明,其余仍按下面的通用说法,原因放进细节。
     if (data?.error && !Array.isArray(data?.data)) {
+      if (onTauriTavern() && typeof data?.message === 'string' && data.message.trim()) {
+        const tauri = classifyTauriFailure({
+          message: data.message,
+          code: typeof data.code === 'string' ? data.code : undefined,
+          category: typeof data.category === 'string' ? data.category : undefined,
+        });
+        if (tauri.kind === 'network' || tauri.kind === 'config') throw tauri;
+      }
       throw apiFailure('upstream', '服务商没有返回模型列表', '常见原因是地址不对、密钥无效，或这个服务不提供模型列表；可以直接手动填写模型名。', {
         detail: typeof data?.message === 'string' ? sanitizeDetail(data.message) : '',
       });

@@ -14,6 +14,7 @@
  */
 
 import { getContext, getDoNewChat, setMessageText, type STMessage } from '@/st/context';
+import { completeCopy, isColdMessage } from '@/st/coldSwipes';
 import { toast } from '@/st/toast';
 import { apiSettings } from '@/api/settings';
 import { deriveMemory, makeLeafId } from './apply';
@@ -383,13 +384,24 @@ export async function createNewChatWithCarryover(): Promise<boolean> {
     // 种子叶子的时间锚:截止窗口前的状态时间(无则故事最新时间)
     const seedTime = stateBefore.state.time || latestStoryTime(sourceChat) || '';
 
-    // 搬运的窗口楼层(深拷贝、取消隐藏、保留叶子)
+    // 搬运的窗口楼层(深拷贝、取消隐藏、保留叶子)。
+    // TT 酒馆打开了冷分页时,有的楼层只载入了当前那一页(见 st/coldSwipes.ts),要在建新对话之前补齐:
+    // 切换聊天后 TT 就关掉了原聊天文件,那时既读不回其他分页,带着标记的消息也保存不进新对话
     const carryMessages: STMessage[] = [];
     for (let i = carryStart; i < sourceChat.length; i++) {
       const m = sourceChat[i];
       if (!m) continue;
       if (m.is_system && m.extra?.type) continue; // 原生系统楼不搬
-      carryMessages.push(sanitizeCarryMessage(m, carryIds));
+      let full = m;
+      if (isColdMessage(m)) {
+        try {
+          full = await completeCopy(m);
+        } catch (e) {
+          throw new Error('读取 TT 酒馆未载入的回复分页失败，未创建新对话：' + (e instanceof Error ? e.message : String(e)));
+        }
+        requireSource();
+      }
+      carryMessages.push(sanitizeCarryMessage(full, carryIds));
     }
 
     if (!mergedSummary && !carryMessages.length && !deltaHasData(seedDelta)) {

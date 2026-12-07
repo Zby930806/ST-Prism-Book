@@ -62,7 +62,8 @@ function normalizeEvidence(text: string): string {
     .replace(/(?:—+|–+|-{2,}|─+)/gu, '—')
     .replace(/\s+/gu, ' ').trim()
     // 汉字/标点旁的空白可来自缩进与折行；保留拉丁单词间的边界，不能 now here -> nowhere。
-    .replace(/(?<=[\p{Script=Han}\p{P}]) | (?=[\p{Script=Han}\p{P}])/gu, '');
+    // 不用后行断言 (?<=…)：iOS 16.4 以前的 Safari（TT 酒馆的手机版用它）不认，整个插件都会加载失败。
+    .replace(/([\p{Script=Han}\p{P}]) | (?=[\p{Script=Han}\p{P}])/gu, '$1');
 }
 
 /** 模型常给整段引文自行加一对引号;只去掉包住整段的引号,中间的引号照常比对。 */

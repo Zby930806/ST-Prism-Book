@@ -5,7 +5,8 @@ import { lifeDetailSubject, mergeLifeDetailsOp, sameLifeDetail } from './lifeDet
 import { applyKnowledgeOps, cleanKnowledgeOps, finalizeKnowledge, knowledgeNames, knowledgeOf, renameKnowledgeSubject, type KnowledgeFinalizeContext } from './knowledge';
 import { mergeProtagonistDelta } from './protagonist';
 import { applyNpcAffinity, cleanNpcAffinityLevel } from './npcRelations';
-import { memory, memoryWriteIssue, assertMemoryWritable, recomputeDerived, saveMemory, scheduleLeafFlush } from './store';
+import { memory, memoryWriteIssue, assertMemoryWritable, recomputeDerived, saveMemory, scheduleColdPageLoad, scheduleLeafFlush } from './store';
+import { coldPageInfo } from './coldPages';
 import { readItemsTagText, writeItemLogTag, writeVarLogTag } from './timeTag';
 import { calculateRelativeDays, parseStoryDate } from './timeRel';
 import { scheduleVectorIndex } from './vector';
@@ -3416,11 +3417,14 @@ export function invalidateSummaryAncestors(childId: string): number {
  * ⚠️ 这里用 leafIntact 而非 leafValid:叶子「存活」只看物理存在(id+delta),**不看页码归属**。
  * 翻页到没摘过的 swipe 时,被压缩进 L1 的叶子虽对当前页 leafValid=false,但它仍物理存在于
  * 自己那一页的 extra 里(翻回去就显示)——绝不能因「当前不在这页」就删掉它所属的压缩链。
+ * TT 酒馆没载入的回复分页(见 coldPages.ts)同理:读出来的照样算存在;还有没读的、又有要删的总结时,
+ * 这次先不删,读入后由引擎补做(见 store.ts 的 scheduleColdPageLoad)。
  */
 export function pruneBrokenComps(): boolean {
   if (memoryWriteIssue()) return false;
   const chat = getContext()?.chat ?? null;
   const liveLeafIds = new Set<string>();
+  const cold = chat ? coldPageInfo(chat) : null;
   if (chat) {
     for (const m of chat) {
       if (leafIntact(m)) liveLeafIds.add(getLeaf(m)!.id);
@@ -3431,6 +3435,7 @@ export function pruneBrokenComps(): boolean {
         if (isRecord(leaf) && typeof leaf.id === 'string' && isRecord(leaf.delta)) liveLeafIds.add(leaf.id);
       }
     }
+    for (const id of cold!.intact) liveLeafIds.add(id);
   }
   const byId = new Map(memory.summaries.map(s => [s.id, s]));
   const verdict = new Map<string, boolean>(); // id -> intact
@@ -3455,8 +3460,13 @@ export function pruneBrokenComps(): boolean {
   };
 
   const before = memory.summaries.length;
-  memory.summaries = memory.summaries.filter(s => isIntact(s.id, new Set()));
-  const changed = memory.summaries.length !== before;
+  const kept = memory.summaries.filter(s => isIntact(s.id, new Set()));
+  if (kept.length !== before && cold?.unchecked) {
+    scheduleColdPageLoad();
+    return false;
+  }
+  memory.summaries = kept;
+  const changed = kept.length !== before;
   if (changed) saveMemory();
   return changed;
 }

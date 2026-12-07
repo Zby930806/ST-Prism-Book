@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as context from '@/st/context';
 import type { STContext, STMessage } from '@/st/context';
+import { __setColdSwipeHost } from '@/st/coldSwipes';
 import * as notices from '@/st/toast';
 import * as vectorApi from '@/api/baibaoku';
 import { apiSettings } from '@/api/settings';
@@ -248,5 +249,56 @@ describe('消息数组始终是同一个对象的宿主', () => {
     expect(inject.refreshInjection).not.toHaveBeenCalled();
     // 新对话已经保存好，磁盘上的携带数据保留
     expect(tavern.files.get('角色 - 新对话 1')!.chat[0].extra!.bbs_leaf).toMatchObject({ seed: true });
+  });
+});
+
+describe('TT 酒馆打开了冷分页（见 st/coldSwipes.ts）', () => {
+  // 第 2 楼（第一条回复）有两页，TT 只载入了当前的第 1 页，第 2 页还在聊天文件里。
+  // 切换聊天后 TT 就关掉了原聊天文件：要在建新对话之前补齐，否则新对话里那一页只剩空位。
+  const rerolled = { ...leaf('L1b', '重抽那页的叙事'), swipe: 1 };
+  const coldReply = (): STMessage => ({
+    ...tavern.chat[2],
+    swipes: ['第一条回复。', null],
+    swipe_info: [{ send_date: '1', extra: { bbs_leaf: tavern.chat[2].extra!.bbs_leaf } }, null],
+    tt_swipe_cold: { sourceId: 3, record: 3 },
+  }) as unknown as STMessage;
+  afterEach(() => { __setColdSwipeHost(null); });
+
+  it('带过去的楼层在建新对话之前补齐没载入的分页，新对话里不留标记；原聊天里的消息不动', async () => {
+    apiSettings.keepRecent = 2;
+    const message = coldReply();
+    tavern.chat[2] = message;
+    const before = JSON.stringify(message);
+    const hydrate = vi.fn(async (target: unknown) => {
+      const m = target as Record<string, unknown>;
+      m.swipes = ['第一条回复。', '第一条回复（重抽）。'];
+      m.swipe_info = [(m.swipe_info as unknown[])[0], { send_date: '2', extra: { bbs_leaf: rerolled } }];
+      delete m.tt_swipe_cold;
+    });
+    __setColdSwipeHost({ readColdSwipeRecord: vi.fn(), hydrateMessageSwipes: hydrate });
+    expect(computeCarryoverPlan()).toMatchObject({ carryStart: 2, carryCount: 3, aiCount: 2 });
+
+    expect(await createNewChatWithCarryover()).toBe(true);
+
+    expect(hydrate).toHaveBeenCalledTimes(1);
+    expect(hydrate.mock.invocationCallOrder[0]).toBeLessThan(tavern.doNewChat.mock.invocationCallOrder[0]);
+    const carried = tavern.chat.find(m => m.mes === '第一条回复。') as unknown as { swipes: unknown[]; swipe_info: Array<{ extra: { bbs_leaf: LeafExtra } }> };
+    expect(carried.swipes).toEqual(['第一条回复。', '第一条回复（重抽）。']);
+    expect(carried.swipe_info[1].extra.bbs_leaf).toMatchObject({ id: 'L1b', swipe: 1 });
+    expect(tavern.chat.some(m => 'tt_swipe_cold' in m)).toBe(false);
+    expect(JSON.stringify(message)).toBe(before);
+  });
+
+  it('补齐失败：不建新对话，说明原因', async () => {
+    apiSettings.keepRecent = 2;
+    tavern.chat[2] = coldReply();
+    __setColdSwipeHost({ readColdSwipeRecord: vi.fn(), hydrateMessageSwipes: async () => { throw new Error('来源 3 已关闭'); } });
+    const sourceFile = tavern.file(SOURCE);
+    expect(await createNewChatWithCarryover()).toBe(false);
+    expect(tavern.doNewChat).not.toHaveBeenCalled();
+    expect(tavern.saveChat).not.toHaveBeenCalled();
+    expect(tavern.id).toBe(SOURCE);
+    expect(tavern.file(SOURCE)).toBe(sourceFile);
+    expect(notices.toast).toHaveBeenLastCalledWith('带数据创建新对话失败：读取 TT 酒馆未载入的回复分页失败，未创建新对话：来源 3 已关闭', 'error');
   });
 });

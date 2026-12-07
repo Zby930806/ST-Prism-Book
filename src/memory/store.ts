@@ -1,7 +1,9 @@
 import { apiSettings, currentCharKey } from '@/api/settings';
+import { sanitizeDetail } from '@/api/errors';
 import { getContext, type STMessage } from '@/st/context';
 import { toast } from '@/st/toast';
 import { reactive } from 'vue';
+import { coldPageInfo, loadColdPages } from './coldPages';
 import { convertedForest, inspectCompatibility, isRecord, legacyLeafStructureIssue, type CompatibilityReport } from './compatibility';
 import { deriveMemory, getLeaf, leafValid, relocateManualOps } from './apply';
 import { isAiFloor, pendingAiFloors } from './engine';
@@ -16,8 +18,10 @@ import { createEmptyMemory, MEMORY_KEY, MEMORY_VERSION, normalizeTemplate } from
  */
 export const memory = reactive<BaibaiMemory>(createEmptyMemory());
 
-export const compatibilityState = reactive<CompatibilityReport & { converting: boolean }>({
-  mode: 'ready', leaves: 0, summaries: 0, issues: [], conversion: [], repairable: [], frozenFloors: [], converting: false,
+/** coldError:读取 TT 酒馆未载入的回复分页失败时的原因(见 scheduleColdPageLoad)。 */
+export const compatibilityState = reactive<CompatibilityReport & { converting: boolean; coldError: string }>({
+  mode: 'ready', leaves: 0, summaries: 0, issues: [], conversion: [], repairable: [], frozenFloors: [], coldPending: false,
+  converting: false, coldError: '',
 });
 let checkedChat: STMessage[] | undefined;
 let checkedMetadata: unknown;
@@ -30,7 +34,9 @@ export function checkCompatibility(): void {
   checkedChatId = ctx?.getCurrentChatId?.();
   const raw = (ctx?.chatMetadata as Record<string, unknown> | undefined)?.[MEMORY_KEY];
   checkedRaw = raw;
-  Object.assign(compatibilityState, inspectCompatibility(raw, checkedChat ?? []));
+  const chat = checkedChat ?? [];
+  Object.assign(compatibilityState, inspectCompatibility(raw, chat, coldPageInfo(chat)), { coldError: '' });
+  if (compatibilityState.coldPending) scheduleColdPageLoad();
 }
 /** 缓存只属于本次加载的聊天；切换聊天不能沿用另一聊天的兼容结论。 */
 export function memoryWriteIssue(): string {
@@ -44,6 +50,11 @@ export function memoryWriteIssue(): string {
   if (compatibilityState.mode === 'ready' && ctx?.chat?.some(m => legacyLeafStructureIssue(m?.extra?.bbs_leaf))) checkCompatibility();
   if (compatibilityState.mode === 'ready') return '';
   if (compatibilityState.mode === 'convert') return '检测到旧版记忆，请在摘要页确认本地转换；不需要重新摘要，也不会调用模型。';
+  if (compatibilityState.coldPending) {
+    return compatibilityState.coldError
+      ? `读取 TT 酒馆未载入的回复分页失败（${compatibilityState.coldError}），旧记忆暂时只读。可以重新载入聊天再试；不要清理总结或全部重新摘要。`
+      : '正在从 TT 酒馆读入未载入的回复分页，读完会自动重新核对，请稍候。';
+  }
   if (compatibilityState.repairable.length) {
     return `旧记忆保护中：${compatibilityState.repairable.length} 条总结引用了当前聊天里不存在的楼层（多为删除楼层后残留）。`
       + '请先用酒馆的「管理聊天文件」导出聊天备份，再在摘要页的只读保护说明中点「清理残缺的总结」；逐楼摘要会保留。';
@@ -53,6 +64,76 @@ export function memoryWriteIssue(): string {
 export function assertMemoryWritable(): void {
   const issue = memoryWriteIssue();
   if (issue) throw new Error(issue);
+}
+
+/**
+ * 读入 TT 酒馆没载入的回复分页(见 coldPages.ts)。读失败了不自动重来(重新载入聊天会再读);
+ * 读完了还有没读到的(读的期间又出现了新的)最多再读两轮。
+ * 读完后:之前因此只读的,重新载入记忆、重新核对;不论哪种,都交给 onColdPagesLoaded 登记的处理(引擎补做清理、刷新注入)。
+ */
+interface ColdLoad {
+  meta: unknown;
+  chatId: string | undefined;
+  round: number;
+  promise: Promise<void>;
+  settled: boolean;
+  error: string;
+}
+const COLD_LOAD_ROUNDS = 3;
+let coldLoad: ColdLoad | null = null;
+let afterColdLoad: (() => void) | null = null;
+
+export function onColdPagesLoaded(handler: () => void): void {
+  afterColdLoad = handler;
+}
+
+/** 开始为当前聊天读入回复分页;已经在读、或这个聊天读失败过时不再开始。 */
+export function scheduleColdPageLoad(): void {
+  const ctx = getContext();
+  const chat = ctx?.chat;
+  if (!ctx || !chat) return;
+  const meta = ctx.chatMetadata;
+  const chatId = ctx.getCurrentChatId?.();
+  const previous = coldLoad && coldLoad.meta === meta && coldLoad.chatId === chatId ? coldLoad : null;
+  if (previous && !previous.settled) return;
+  if (previous && (previous.error || previous.round >= COLD_LOAD_ROUNDS)) {
+    if (compatibilityState.coldPending) compatibilityState.coldError = previous.error || '读完之后仍有回复分页没有读入';
+    return;
+  }
+  const load: ColdLoad = { meta, chatId, round: (previous?.round ?? 0) + 1, promise: Promise.resolve(), settled: false, error: '' };
+  coldLoad = load;
+  const stillHere = () => {
+    const now = getContext();
+    return coldLoad === load && now?.chat === chat && now?.chatMetadata === meta && now?.getCurrentChatId?.() === chatId;
+  };
+  load.promise = loadColdPages(chat, stillHere).then(
+    () => {
+      load.settled = true;
+      if (!stillHere()) return;
+      if (compatibilityState.coldPending) {
+        loadMemory();
+        relocateStaleManualOps();
+      }
+      afterColdLoad?.();
+    },
+    (error: unknown) => {
+      load.settled = true;
+      load.error = sanitizeDetail(error instanceof Error ? error.message : String(error)).slice(0, 120) || '原因不明';
+      console.warn('[棱镜宝书] 读取 TT 酒馆未载入的回复分页失败', error);
+      if (stillHere() && compatibilityState.coldPending) compatibilityState.coldError = load.error;
+    },
+  );
+}
+
+/** 正在为当前聊天读入回复分页、而记忆因此只读时,等它读完(最多 ms 毫秒)。 */
+export async function waitForColdPages(ms: number): Promise<void> {
+  const load = coldLoad;
+  if (!load || load.settled || !compatibilityState.coldPending) return;
+  const ctx = getContext();
+  if (ctx?.chatMetadata !== load.meta || ctx?.getCurrentChatId?.() !== load.chatId) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([load.promise, new Promise<void>(resolve => { timer = setTimeout(resolve, ms); })]);
+  clearTimeout(timer);
 }
 
 /** 旧格式备份所在的元数据键:转换前写入,转换成功后保留。 */

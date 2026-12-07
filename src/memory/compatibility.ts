@@ -1,5 +1,6 @@
 import type { STMessage } from '@/st/context';
 import { legacyDeltaIssue } from './apply';
+import type { ColdPageInfo } from './coldPages';
 import type { LeafExtra, MemSummary } from './types';
 
 /** 兼容检查只读：不补造剧情、状态、页码，也不调用模型。 */
@@ -16,6 +17,11 @@ export interface CompatibilityReport {
   repairable: string[];
   /** 旧摘要没有记录分页、当前又不在第一页的楼层:只冻结这一楼(不注入、不摘要、不覆盖),不锁整段聊天。 */
   frozenFloors: number[];
+  /**
+   * 有总结引用的摘要找不到,而 TT 酒馆还有没载入的回复分页没读过(见 coldPages.ts):先读入再下结论。
+   * 这期间按只读保护处理,不给出可清理的总结。
+   */
+  coldPending: boolean;
 }
 export const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const hasText = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
@@ -42,8 +48,15 @@ export function legacyLeafIssue(raw: unknown, message: STMessage): string | null
   return null;
 }
 
-export function inspectCompatibility(raw: unknown, chat: STMessage[]): CompatibilityReport {
-  const result: CompatibilityReport = { mode: 'ready', leaves: 0, summaries: 0, issues: [], conversion: [], repairable: [], frozenFloors: [] };
+/**
+ * cold:TT 酒馆没载入的回复分页上已经读出来的摘要(见 coldPages.ts);原版酒馆里没有,用默认的空值。
+ */
+export function inspectCompatibility(
+  raw: unknown,
+  chat: STMessage[],
+  cold: ColdPageInfo = { valid: new Set(), intact: new Set(), issues: [], unchecked: false },
+): CompatibilityReport {
+  const result: CompatibilityReport = { mode: 'ready', leaves: 0, summaries: 0, issues: [], conversion: [], repairable: [], frozenFloors: [], coldPending: false };
   let hardIssues = 0;
   const issue = (text: string) => { if (result.issues.length < 12) result.issues.push(text); result.mode = 'protected'; hardIssues++; };
   // 总结引用的楼层在当前聊天里不存在:单独记下,其余都正常时可以清理残缺的总结链
@@ -107,6 +120,9 @@ export function inspectCompatibility(raw: unknown, chat: STMessage[]): Compatibi
       ids.add((archived as unknown as LeafExtra).id);
     }
   }
+  // TT 酒馆没载入的回复分页同样是有效存档(已经读出来的那些)
+  for (const why of cold.issues) issue('历史分页摘要：' + why);
+  for (const id of cold.valid) ids.add(id);
   const byId = new Map(nodes.map(s => [s.id as string, s]));
   const parents = new Map<string, string>();
   for (const n of nodes) for (const child of n.childIds as string[]) {
@@ -135,7 +151,16 @@ export function inspectCompatibility(raw: unknown, chat: STMessage[]): Compatibi
     return depth;
   };
   for (const id of byId.keys()) visit(id);
-  if (orphans.length) {
+  if (orphans.length && cold.unchecked) {
+    // 找不到的摘要可能就在 TT 酒馆还没载入的回复分页上:不列出、不给清理,读入后再核对
+    result.mode = 'protected';
+    if (hardIssues) {
+      if (result.issues.length < 12) result.issues.push('有总结引用的摘要可能在 TT 酒馆还没载入的回复分页里，暂时无法核对');
+    } else {
+      result.coldPending = true;
+      result.issues.push('有楼层的其他回复分页还没从 TT 酒馆读入，读入后会重新核对');
+    }
+  } else if (orphans.length) {
     for (const o of orphans) if (result.issues.length < 12) result.issues.push('总结 ' + o.summary + ' 引用的历史记录缺失：' + o.child);
     result.mode = 'protected';
     // 只有缺失引用、没有其他损坏时,才给出可清理的残缺总结链(含引用它们的上层)

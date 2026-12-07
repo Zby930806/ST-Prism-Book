@@ -16,7 +16,7 @@ import { armFloorRecall, beginGenerationRecall, bindFloorRecall } from '@/memory
 import { bindContinuityNote, prepareContinuityNote } from '@/memory/continuity';
 import { refreshInjection } from '@/memory/inject';
 import { syncTimeTagRegex } from '@/memory/timeTag';
-import { bindChatLifecycle } from '@/memory/store';
+import { bindChatLifecycle, waitForColdPages } from '@/memory/store';
 import { announceUpdated, checkForUpdate } from '@/memory/update';
 import App from '@/App.vue';
 import { vAutosize } from '@/directives/autosize';
@@ -54,6 +54,9 @@ const HOST_ID = 'bbs-app-host';
   const releaseMainApi = holdGenerationForMainApi();
   let intercepted = false;
   try {
+    // TT 酒馆刚载入聊天、正在读入没载入的回复分页时(见 memory/coldPages.ts),记忆暂时只读、不注入:
+    // 稍等它读完、重新核对(最多 15 秒),免得这次生成的提示词里没有记忆
+    await waitForColdPages(15_000);
     // 「本次生成已拦截」提示只给用户看:从这次请求的消息副本里去掉,不发给正文模型(聊天本身不改)
     stripBacklogNoticesFromPrompt(chat);
     // 作废上一轮没用上的召回登记(楼层面板的召回记录只认本次生成)

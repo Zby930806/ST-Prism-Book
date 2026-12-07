@@ -34,6 +34,9 @@ import { normalizeQueryRewriteContextChars, normalizeQueryRewriteMaxTokens, runt
 import {
   apiFailure, classifyHttpFailure, emptyReply, finishKind, interruptedReply, invalidResponse, networkFailure, sanitizeDetail, truncatedReply, type ApiError,
 } from '@/api/errors';
+import {
+  classifyTauriFailure, isTauriErrorReply, onTauriTavern, tauriEnvelope, tauriErrorMessage, tauriNetworkCode, tauriProviderWords, type TauriFailure,
+} from '@/api/tauriTavern';
 
 /** rewrite 模型最多取几条 query(对齐 Horae) */
 const MAX_QUERIES = 5;
@@ -773,6 +776,7 @@ async function directAttempt(
  * custom 源不读 proxy_password,密钥靠 custom_include_headers 覆盖 Authorization;即使密钥为空也要带上,
  * 否则酒馆会把自己保存的 Custom 密钥发到这个地址。两个 custom_include_* 都用 JSON.stringify 生成
  * (酒馆按 YAML 解析,解析失败会静默忽略;JSON 是 YAML 的子集)。说明见 api/client.ts 的 buildRequestBody。
+ * 在 TT 酒馆里另带 type: 'quiet',出错时按错误返回,而不是回一条假回复(见 api/tauriTavern.ts)。
  */
 function backendBody(req: RewriteRequest, dropped: ReadonlySet<OptionalParam>): Record<string, unknown> {
   const body: Record<string, unknown> = {
@@ -784,6 +788,7 @@ function backendBody(req: RewriteRequest, dropped: ReadonlySet<OptionalParam>): 
     tool_choice: 'none',
   };
   if (!dropped.has('enable_thinking')) body.custom_include_body = JSON.stringify({ enable_thinking: false });
+  if (onTauriTavern()) body.type = 'quiet';
   return body;
 }
 
@@ -794,6 +799,12 @@ function pieceText(value: unknown): string {
   return '';
 }
 
+/** TT 酒馆的假回复:正文是「[API 错误]」加原因,按报错交回(raw 是去掉标签后的原因)。 */
+function tauriReply(content: string): { error: Record<string, any>; raw: string; tauri: true } {
+  const message = tauriErrorMessage(content);
+  return { error: { error: { message } }, raw: message, tauri: true };
+}
+
 /**
  * 把酒馆转回来的 200 正文还原成非流式回复的结构。
  * 流式(SSE)时逐行读 `data: {json}`,拼接 delta.content,记下结束原因、token 用量和思考内容,读到 `data: [DONE]` 为止;
@@ -801,10 +812,10 @@ function pieceText(value: unknown): string {
  * 返回:
  *  - reply:可以照非流式回复解析。既没有结束原因也没有 [DONE] 时带 incomplete:
  *    cut = 最后一条 data 行的 JSON 没写完就断了;unmarked = 其余的(可能是中途断开,也可能是这个服务不发结束标记);
- *  - error:正文里带着报错,raw 是那一段原文;
+ *  - error:正文里带着报错,raw 是那一段原文;tauri 为真时是 TT 酒馆的假回复(见 api/tauriTavern.ts),raw 是它写的原因;
  *  - null:不是有效数据。
  */
-export function assembleReply(text: string): { reply: any; incomplete?: 'cut' | 'unmarked' } | { error: Record<string, any>; raw: string } | null {
+export function assembleReply(text: string): { reply: any; incomplete?: 'cut' | 'unmarked' } | { error: Record<string, any>; raw: string; tauri?: boolean } | null {
   let content = '';
   let reasoning = '';
   let finish: string | undefined;
@@ -841,6 +852,7 @@ export function assembleReply(text: string): { reply: any; incomplete?: 'cut' | 
     broken = !isObject(chunk) && payload.startsWith('{');
     if (!isObject(chunk)) continue;
     const choice = chunk.choices?.[0];
+    if (isTauriErrorReply(chunk.id)) return tauriReply(pieceText(choice?.delta?.content) || pieceText(choice?.message?.content));
     const reason = choice?.finish_reason ?? choice?.native_finish_reason;
     // 报错的一块:带着非空的 error 又没有正常的回复;或者同时带着 error 和「出错」一类的结束原因(流中途出错时有的服务这样写)
     if (carriesError(chunk) || (hasError(chunk) && finishKind(reason) === 'interrupted')) return { error: chunk, raw: payload };
@@ -854,6 +866,7 @@ export function assembleReply(text: string): { reply: any; incomplete?: 'cut' | 
   }
   const rest = loose.join('\n').trim();
   const data = rest ? parseJson(rest) : undefined;
+  if (isObject(data) && isTauriErrorReply(data.id)) return tauriReply(pieceText(data.choices?.[0]?.message?.content));
   if (isObject(data) && carriesError(data)) return { error: data, raw: rest };
   if (sawData || sawDone || (sawSse && !rest)) {
     const message: Record<string, unknown> = { content };
@@ -934,6 +947,7 @@ function readBackendResponse(resp: Response, text: string, streaming: boolean): 
     const assembled = assembleReply(text);
     if (!assembled) return invalidOutcome('backend', undefined);
     if ('reply' in assembled) return { ok: true, route: 'backend', json: assembled.reply, incomplete: assembled.incomplete };
+    if (assembled.tauri) return tauriOutcome({ message: assembled.raw });
     // 200 里带着报错。带 quota_error 字段的是酒馆非流式转发的信封,只有状态说明;否则是服务商自己用 200 报的错,有原话
     if ('quota_error' in assembled.error) {
       const failure = envelopeFailure(assembled.error);
@@ -941,6 +955,10 @@ function readBackendResponse(resp: Response, text: string, streaming: boolean): 
     }
     return errorIn200('backend', assembled.error, assembled.raw);
   }
+  // TT 酒馆按错误返回(请求体带了 type: 'quiet'):502 加 { error: { message, code?, category? } },
+  // 流式开始后读取正文失败的也改写成了这个样子(见 embed.ts 的 fetchWithTimeoutRetry)
+  const tauri = onTauriTavern() && resp.status === 502 ? tauriEnvelope(text) : null;
+  if (tauri) return tauriOutcome(tauri);
   const untyped = !resp.headers.has('content-type');
   const data = parseJson(text);
   // 酒馆发请求或读回复时自己出的错:502 加 { error: { message, type, code… } }。转来的服务商回复没有 Content-Type,不会是它
@@ -986,6 +1004,32 @@ function readBackendResponse(resp: Response, text: string, streaming: boolean): 
     provider: true, maskedAuth: streaming && !namedParams(text, 'backend').length,
   });
   return { ok: false, route: 'backend', status: failure.status ?? resp.status, text, failure };
+}
+
+/**
+ * TT 酒馆报的失败(见 api/tauriTavern.ts)怎么理解。
+ * 网络问题里,连接阶段的(连不上、域名解析不了、证书不对、代理连不上、跳转被拒,以及生成请求只限连接阶段的超时)
+ * 在同一条路上再发也一样,算确定连不上;说不清的网络错误算连不上但不确定。读回复读到一半断开时已经连上了,按 502 处理(可以重试)。
+ * 服务商的报错写明了状态码的照它归类和重试;只有原话的多是 400、401、403,不重试,原话照样拿来找被拒收的参数。
+ */
+function tauriOutcome(failure: TauriFailure): Outcome | Unreachable {
+  const error = classifyTauriFailure(failure);
+  switch (tauriNetworkCode(failure)) {
+    case 'connect_failed':
+    case 'dns_failed':
+    case 'tls_failed':
+    case 'proxy_failed':
+    case 'redirect_rejected':
+    case 'timeout':
+      return new Unreachable('backend', error, true);
+    case 'request_failed':
+      return new Unreachable('backend', error, false);
+    case 'body_interrupted':
+      return { ok: false, route: 'backend', status: 502, text: '', failure: error };
+  }
+  if (error.kind === 'format') return invalidOutcome('backend', undefined);
+  const words = tauriProviderWords(failure.message);
+  return { ok: false, route: 'backend', status: words.status ?? (error.kind === 'bad-request' ? 400 : undefined), text: words.text, failure: error };
 }
 
 /**

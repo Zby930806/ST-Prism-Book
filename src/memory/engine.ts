@@ -21,7 +21,7 @@ import { clearInjection, refreshInjection, renderHistoryNodes, selectHistoryNode
 import { batchSummaryChecklist, buildBatchSummaryPrompt, buildCharCardSystem, buildPersonaSystem, buildResummaryPrompt, buildSummaryPrompt, buildSummaryThinking, sendsContentBoundary, summaryMaxChars, usesBuiltinSummary, buildWorldInfoSystem, fmtItemLogInline, RESUMMARY_THINKING_PREFILL, selectRecentResolvedPlans } from './prompts';
 import { clampToTimeTags, cleanBody, explicitOpeningTime, hasStoryBody, INITIAL_TIME_ORIGIN_KEY, initialStoryTime, isBeingRegenerated, latestStoryTime, markRegenerating, parseTimeRange, storyTimeValue, syncTimeTagRegex, writeItemLogTag, writeVarLogTag } from './timeTag';
 import { renderSourceHints, type SourceExcerpt } from './sourceHints';
-import { memory, memoryWriteIssue, checkCompatibility, recomputeDerived, scheduleLeafFlush } from './store';
+import { memory, memoryWriteIssue, checkCompatibility, onColdPagesLoaded, recomputeDerived, scheduleLeafFlush } from './store';
 import { legacyLeafIssue } from './compatibility';
 import type { LeafConflict, LeafExtra, MemKnowledge, MemSummary, NpcEnrichment, StoredDelta, SummaryDelta } from './types';
 import { scheduleVectorIndex } from './vector';
@@ -3163,16 +3163,7 @@ function reactToChatMutation(syncHidden = false): void {
   if (reactTimer) clearTimeout(reactTimer);
   reactTimer = setTimeout(() => {
     reactTimer = null;
-    // 叶子失效 → 删包含它的整条祖先压缩链;在酒馆里直接删楼时没有别的提示,这里说明作废了几条总结
-    const before = memory.summaries.map(s => ({ id: s.id, level: s.level }));
-    pruneBrokenComps();
-    const kept = new Set(memory.summaries.map(s => s.id));
-    const removed = before.filter(s => !kept.has(s.id));
-    if (removed.length) {
-      const levels = [...new Set(removed.map(s => s.level))].sort((a, b) => a - b)
-        .map(level => `L${level} ${removed.filter(s => s.level === level).length} 条`).join('、');
-      toast(`楼层删除后，包含其摘要的 ${removed.length} 条总结（${levels}）已作废；逐楼摘要保留，之后会按设置重新合并。`, 'info');
-    }
+    pruneAndReport('mutation');
     recomputeDerived(); // 删叶/陈旧 → 物品/计划回退;UI(derivedMeta)更新
     if (syncHidden && engineActiveHere() && apiSettings.autoSummaryEnabled) {
       void syncWindowHiddenState(getContext()?.chat ?? [])
@@ -3184,6 +3175,23 @@ function reactToChatMutation(syncHidden = false): void {
     }
     refreshInjection(); // 不再注入陈旧/已删叶子
   }, 200);
+}
+
+/**
+ * 叶子失效 → 删包含它的整条祖先压缩链,并说明作废了几条总结(在酒馆里直接删楼时没有别的提示)。
+ * cause 为 cold:读入 TT 酒馆没载入的回复分页之后,补做读入期间暂停的清理(见 store.ts 的 scheduleColdPageLoad)。
+ */
+function pruneAndReport(cause: 'mutation' | 'cold'): void {
+  const before = memory.summaries.map(s => ({ id: s.id, level: s.level }));
+  pruneBrokenComps();
+  const kept = new Set(memory.summaries.map(s => s.id));
+  const removed = before.filter(s => !kept.has(s.id));
+  if (!removed.length) return;
+  const levels = [...new Set(removed.map(s => s.level))].sort((a, b) => a - b)
+    .map(level => `L${level} ${removed.filter(s => s.level === level).length} 条`).join('、');
+  toast(cause === 'mutation'
+    ? `楼层删除后，包含其摘要的 ${removed.length} 条总结（${levels}）已作废；逐楼摘要保留，之后会按设置重新合并。`
+    : `包含已失效摘要的 ${removed.length} 条总结（${levels}）已作废；逐楼摘要保留，之后会按设置重新合并。`, 'info');
 }
 
 /* ============ 回复结束后立即摘要(可选,默认关) ============ */
@@ -3381,6 +3389,13 @@ export function bindEngine(): void {
     });
   }
   if (et.MESSAGE_DELETED) es.on(et.MESSAGE_DELETED, () => reactToChatMutation(true));
+
+  // TT 酒馆读完没载入的回复分页、重新核对之后(见 memory/coldPages.ts):补做读入期间暂停的清理,刷新派生和注入
+  onColdPagesLoaded(() => {
+    if (!memoryWriteIssue()) pruneAndReport('cold');
+    recomputeDerived();
+    refreshInjection();
+  });
 
   // AI 新回复落定:不一定会触发摘要(自动摘要关闭 / 它不是「上一条 AI」),
   // 但「未摘要楼层」列表必须跟上新增的 AI 楼,故无条件重算一次派生缓存(不发请求)。
