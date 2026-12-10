@@ -13,12 +13,14 @@ import {
   normalizeNonNegativeInt,
   normalizeResummary2MaxChars,
   normalizeResummaryMaxChars,
+  normalizeSummaryDelay,
   normalizeSummaryMaxChars,
   normalizeSummaryThreshold,
   RESUMMARY2_MAX_CHARS_MAX,
   RESUMMARY2_MAX_CHARS_MIN,
   RESUMMARY_MAX_CHARS_MAX,
   RESUMMARY_MAX_CHARS_MIN,
+  SUMMARY_DELAY_MAX,
   SUMMARY_MAX_CHARS_MAX,
   SUMMARY_MAX_CHARS_MIN,
   type Verbosity,
@@ -31,6 +33,18 @@ const VERBOSITY_OPTIONS: { value: Verbosity; label: string }[] = [
   { value: 'detailed', label: '详细' },
   { value: 'concise', label: '精简' },
 ];
+
+/* 延后摘要：设置里存的是数字（0–2），下拉的值是字符串，这里互相转换。 */
+const SUMMARY_DELAY_OPTIONS = Array.from({ length: SUMMARY_DELAY_MAX + 1 }, (_, n) => ({ value: String(n), label: n ? `延后 ${n} 条回复` : '不延后' }));
+const summaryDelay = computed({
+  get: () => String(normalizeSummaryDelay(apiSettings.summaryDelayFloors)),
+  set: (value: string) => { apiSettings.summaryDelayFloors = normalizeSummaryDelay(Number(value)); },
+});
+/* 延后时，发消息那一刻还没写摘要的回复有几条：延后的条数加最新一条；打开「回复结束后立即摘要」时少一条（上一条回复结束时已经写到往前数的那条）。
+   多于「保留最近 AI 消息数」时提示一句：没写摘要的回复不会隐藏，实际以全文发送的比保留数多。 */
+const summaryDelayPending = computed(() => normalizeSummaryDelay(apiSettings.summaryDelayFloors) + (apiSettings.summarizeOnReplyEnd ? 0 : 1));
+const summaryDelayExceedsKeep = computed(() => apiSettings.autoSummaryEnabled && normalizeSummaryDelay(apiSettings.summaryDelayFloors) > 0
+  && summaryDelayPending.value > 1 && summaryDelayPending.value > normalizeKeepRecent(apiSettings.keepRecent));
 
 /* 数字输入框输完（失焦或回车）再规整：清空或填了范围外的数时回到有效值，输入过程中不打断。
    与载入设置时的规整相同（settings.ts）；总结阈值填 1 与 0 一样不会总结，统一改成 0；总结字数清空时为 0（自动）。 */
@@ -74,6 +88,18 @@ const resummary2Cap = computed(() => resummary2MaxChars());
     >
       <input v-model="apiSettings.summarizeOnReplyEnd" type="checkbox" role="switch" class="bbs-checkbox bbs-switch" :disabled="!apiSettings.autoSummaryEnabled" />
     </SettingRow>
+    <SettingRow
+      kind="num"
+      as="div"
+      label="延后摘要"
+      hint="默认不延后：第 2 条回复开始生成时，写第 1 条回复的摘要。选「延后 1 条回复」后，第 3 条回复开始生成时才写第 1 条的；「延后 2 条回复」再晚一条。回头重抽、编辑或删掉最近的回复重来时，不会白写摘要。需开启「启用自动摘要」。"
+      details="每条回复仍然各写一条摘要，请求次数不变。还没写摘要的回复照常以全文发送；物品、变量、计划、角色位置等当前状态相应晚一到两条回复更新，随正文发送的「当前状态」也放到这几条回复之前。这期间在物品、变量等页面手动改的值，之后补写这几条回复的摘要时可能再按正文变动。打开「回复结束后立即摘要」时按回复结束算：延后 1 条是第 2 条回复结束后写第 1 条的，延后 2 条是第 3 条回复结束后写第 1 条的。开场白没有时间标签时，仍在第一次发送前先写它的摘要，用来确定剧情时间。手动补摘和批量补摘不受影响。调小后，已经到期的回复在下一次发送时补写。"
+    >
+      <BbsSelect v-model="summaryDelay" :options="SUMMARY_DELAY_OPTIONS" class="bbs-select-narrow bbs-select-delay" aria-label="延后摘要" />
+    </SettingRow>
+    <p v-if="summaryDelayExceedsKeep" class="bbs-callout is-warning" role="status">
+      延后摘要时，最近 {{ summaryDelayPending }} 条回复还没有摘要，不会隐藏：「保留最近 AI 消息数」现在是 {{ apiSettings.keepRecent }}，实际以全文发送的回复会是 {{ summaryDelayPending }} 条。建议把「保留最近 AI 消息数」调到 {{ summaryDelayPending }} 或更大。
+    </p>
     <SettingRow
       kind="num"
       label="摘要字数"
@@ -180,6 +206,10 @@ const resummary2Cap = computed(() => resummary2MaxChars());
   width: auto;
   min-width: 65px;
   max-width: 150px;
+}
+/* 延后摘要的选项比字数档位长:弹出的菜单与触发器同宽,加宽到放得下选中项和它的勾 */
+.bbs-num-row .bbs-select-delay {
+  min-width: 138px;
 }
 .bbs-select-narrow :deep(.bbs-select-trigger) {
   font-size: 12px;

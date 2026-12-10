@@ -90,6 +90,11 @@ export interface STContext {
   mainApi?: string;
   /** 聊天补全当前选中的模型名(按当前补全来源取对应字段)。ST 1.12.13 起提供。 */
   getChatCompletionModel?: (settings?: unknown) => string | null | undefined;
+  /**
+   * 当前主 API 能不能用函数调用(聊天补全、来源支持、开关开着)。支持时,带调用记录(extra.tool_invocations)的系统消息
+   * 也随正文发送(script.js Generate 选楼层的做法)。旧版酒馆没有这个接口,按不支持算。
+   */
+  isToolCallingSupported?: () => boolean;
   /** 执行斜杠命令(如 /hide 0-3)。ST 稳定 API。 */
   executeSlashCommandsWithOptions?: (command: string, options?: Record<string, unknown>) => Promise<unknown>;
   /**

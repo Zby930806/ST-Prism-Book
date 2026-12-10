@@ -286,6 +286,21 @@ export function normalizeKeepRecent(value: unknown): number {
   return normalizeNonNegativeInt(value, 4);
 }
 
+/** 延后摘要最多往前挪几条回复。 */
+export const SUMMARY_DELAY_MAX = 2;
+
+/** 延后摘要的回复条数:0(不延后)到 SUMMARY_DELAY_MAX 的整数;缺失或非法时按 0(与没有这一项的旧版本相同)。 */
+export function normalizeSummaryDelay(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.min(SUMMARY_DELAY_MAX, Math.floor(value)) : 0;
+}
+
+/**
+ * 聊天元数据里记下这个聊天按几条「延后摘要」运行过的键(只在延后时写,不延后的聊天没有这个键)。
+ * 设置调小以后,原来按设置先不写的那几条回复会一下子到期;靠这条记录把它们和真正的漏摘分开
+ * (memory/engine.ts 的 handleGenerationIntercept),状态块的位置在补写完之前也照它算(memory/inject.ts)。
+ */
+export const SUMMARY_DELAY_KEY = 'prism_book_summary_delay';
+
 /**
  * 总结阈值(每次总结几条摘要、二次总结、高层总结):0 表示关闭,其余至少为 2。
  * 1 没有意义(引擎同样不总结),规整为 0;缺失或非法时按 fallback(各项默认值)。
@@ -430,6 +445,12 @@ export interface ApiSettings {
    * 之后重抽/翻页生成新回复时,旧回复的摘要作废、新回复结束后重摘;续写或编辑后按新内容重写。需开启自动摘要。
    */
   summarizeOnReplyEnd: boolean;
+  /**
+   * 延后摘要(默认 0,不延后):自动摘要每次要写的那条回复往前挪几条(0–SUMMARY_DELAY_MAX)。
+   * 0 时发送下一条消息就为上一条回复写摘要;1 时再等一条回复,第 3 条回复开始生成时才写第 1 条的;2 再多等一条。
+   * 每条回复仍然各写一条摘要;还没写的回复照常以全文发送,状态相应晚更新。需开启自动摘要。见 engine.ts 的 summaryDelay。
+   */
+  summaryDelayFloors: number;
   /**
    * 仅摘要模式。继续分析、保存结构化状态,但不向主模型注入当前状态,
    * 也不再把物品/变量变动旁注写回正文。已有正文旁注不主动清理。
@@ -632,6 +653,7 @@ function defaults(): ApiSettings {
     assignments: { summary: '', resummary: '' },
     autoSummaryEnabled: true,
     summarizeOnReplyEnd: false,
+    summaryDelayFloors: 0,
     summaryOnlyMode: false,
     injection: { sceneFocus: true, lifeDetails: true, protagonist: true, npcs: true, npcAffinity: true, items: true, scenes: true, secrets: true, injuryReminder: true, knowledge: false, intimacy: false },
     keepRecent: 4,
@@ -833,6 +855,8 @@ function normalize(raw: unknown): ApiSettings {
   merged.npcEnrichAuto = typeof merged.npcEnrichAuto === 'boolean' ? merged.npcEnrichAuto : true;
   // 回复结束后立即摘要:布尔,缺失(老数据无此键)或类型不符时回退 false(默认在发送下一条时摘要)
   merged.summarizeOnReplyEnd = typeof merged.summarizeOnReplyEnd === 'boolean' ? merged.summarizeOnReplyEnd : false;
+  // 延后摘要:0–2 的整数,缺失(老数据无此键)或非法时回退 0(不延后)
+  merged.summaryDelayFloors = normalizeSummaryDelay(merged.summaryDelayFloors);
   // 批量补摘参数:正整数,缺失/非法回退默认值(下限 1,避免 0 导致永不切块/死循环)
   merged.batchMaxChars =
     Number.isFinite(merged.batchMaxChars) && merged.batchMaxChars >= 500
@@ -965,6 +989,7 @@ function applyInto(target: ApiSettings, src: ApiSettings): void {
   target.assignments = src.assignments;
   target.autoSummaryEnabled = src.autoSummaryEnabled;
   target.summarizeOnReplyEnd = src.summarizeOnReplyEnd;
+  target.summaryDelayFloors = src.summaryDelayFloors;
   target.summaryOnlyMode = src.summaryOnlyMode;
   target.injection = src.injection;
   target.keepRecent = src.keepRecent;

@@ -5,6 +5,7 @@
  * 清洗后没有故事正文的楼层（只有状态栏、时间标签、思考或旁注）无法摘要，单独列出并提供「标为番外」。
  */
 import Icon from '@/components/Icon.vue';
+import { apiSettings, normalizeSummaryDelay } from '@/api/settings';
 import { batchState, cancelBatchBackfill, engineState, floorBackfillState, floorHasStoryBody, isAiFloor, setFloorOmit, summarizeFloor } from '@/memory/engine';
 import { derivedMeta } from '@/memory/store';
 import { getContext } from '@/st/context';
@@ -18,6 +19,14 @@ import { arrayPage, PENDING_PAGE_SIZE } from './view';
 const page = useSummaryPage();
 const { pendingFloors, allowMemoryEdit } = page;
 const { batchEta, openBatchConfirm } = page.batch;
+
+// 设了「延后摘要」时，最近的几条回复没有摘要是正常的，说明一句，免得被当成漏摘
+const delayNote = computed(() => {
+  const delay = normalizeSummaryDelay(apiSettings.summaryDelayFloors);
+  return delay && apiSettings.autoSummaryEnabled
+    ? `已设置「延后摘要」（延后 ${delay} 条回复）：最近的几条回复先不写摘要，之后再出新回复时自动补上，不用手动补摘。`
+    : '';
+});
 
 // 没有故事正文的楼层:不会被摘要,一直待摘要;新的在前
 const bodyless = computed(() => {
@@ -98,6 +107,7 @@ async function markOmit(floor: number) {
       </span>
     </div>
     <p class="bbs-backfill-description">连续的楼层合为一段，点击补摘这一楼或这一段；全部补摘使用上方的「补摘」按钮。</p>
+    <p v-if="delayNote" class="bbs-backfill-description">{{ delayNote }}</p>
     <div v-if="ranges.length" class="bbs-pending-chips">
       <button
         v-for="range in pendingWindow.items"

@@ -13,7 +13,7 @@ import { npcLocationLabel } from './npcLocation';
  * 主模型因此仍能感知被隐藏的剧情。历史摘要放在聊天顶部附近,当前状态贴近最近对话。
  */
 
-import { apiSettings, engineActiveHere } from '@/api/settings';
+import { apiSettings, engineActiveHere, normalizeSummaryDelay, SUMMARY_DELAY_KEY } from '@/api/settings';
 import type { STMessage } from '@/st/context';
 import { getContext } from '@/st/context';
 import { buildSceneLocationIndex, findCurrentSceneId, getLeaf, itemReachableAtScene, leafValid, scenePresence, type ScenePresence } from './apply';
@@ -24,7 +24,7 @@ import { fmtInjuryReminder, type InjuryReminderSubject } from './injuryReminder'
 import { isNpcLabelName, npcMentioned } from './npcLabel';
 import { fmtNpcAffinity, fmtNpcIntimacyContext, fmtNpcTiesContext, NPC_AFFINITY_BRIEFING } from './npcRelations';
 import { memory, memoryWriteIssue } from './store';
-import { compactTimeLabel, formatRange, latestStoryTime, splitTimeLabel, timeTagPrompt } from './timeTag';
+import { compactTimeLabel, formatRange, isBeingRegenerated, latestStoryTime, splitTimeLabel, timeTagPrompt } from './timeTag';
 import { relativeTimeLabel, weekdayLabel, ageDisplay, calculateRelativeDays } from './timeRel';
 import { selectViewNodes, selectLifeDetailsForInjection, type ViewNode } from './select';
 import type { LeafExtra, MemItem, MemLifeDetail, MemNpc, MemProtagonist, MemScene, MemSecret, MemSummary, SceneFocus } from './types';
@@ -91,14 +91,69 @@ function recentContextText(): string {
  * 当前状态的注入位置:
  *  - 最新 AI 已有有效摘要 → 状态已包含它,放在它之后(D1)。
  *  - 最新 AI 尚无有效摘要 → 状态不包含它,保持放在它之前(D2)。
+ * 开了「延后摘要」时最近几条回复都还没写摘要,状态只记到它们之前,位置跟着往前挪(见 delayedStateDepth)。
  */
 function resolveStateInjectionDepth(chat: STMessage[] | null): number {
   if (!chat) return STATE_INJECT_DEPTH_BEFORE_LATEST_AI;
+  // 自动摘要关着时「延后摘要」不起作用,位置照旧。
+  // 设置调小后、到期的摘要补写完之前(续写等不经过补写的生成),仍照这个聊天记下的条数算,状态不会排到没有摘要的回复后面。
+  const delay = apiSettings.autoSummaryEnabled
+    ? Math.max(normalizeSummaryDelay(apiSettings.summaryDelayFloors), normalizeSummaryDelay(getContext()?.chatMetadata?.[SUMMARY_DELAY_KEY]))
+    : 0;
+  if (delay) return delayedStateDepth(chat, delay);
   for (let i = chat.length - 1; i >= 0; i--) {
     if (!isTrackableAiMessage(chat[i])) continue;
     return leafValid(chat[i]) ? STATE_INJECT_DEPTH_AFTER_LATEST_AI : STATE_INJECT_DEPTH_BEFORE_LATEST_AI;
   }
   return STATE_INJECT_DEPTH_BEFORE_LATEST_AI;
+}
+
+/** 拦截提示正文里的固定句(与 backlogNotice.ts 的 BACKLOG_NOTICE_SENTINEL 相同;那边引用了 engine.ts,这里不引它以免循环引用)。 */
+const BACKLOG_NOTICE_TEXT = '本次生成已拦截';
+
+/**
+ * 这条消息会不会随正文发送、占一个深度位。与酒馆选楼层的做法相同(script.js Generate):
+ * 隐藏的楼层不发;当前主 API 支持函数调用时,带调用记录的系统消息照发。
+ * 插件自己的拦截提示在生成前从消息副本里去掉(index.ts 的 stripBacklogNoticesFromPrompt,只认带标记、正文仍是原文的)。
+ */
+function sentWithPrompt(m: STMessage, toolCalls: boolean): boolean {
+  if (m.is_system === true) return toolCalls && Array.isArray(m.extra?.tool_invocations);
+  return !(!m.is_user && m.extra?.bbs_internal_notice === 'backlog' && typeof m.mes === 'string' && m.mes.includes(BACKLOG_NOTICE_TEXT));
+}
+
+/** 当前主 API 能不能用函数调用;旧版酒馆没有这个接口,按不能算。 */
+function toolCallingSupported(): boolean {
+  try { return getContext()?.isToolCallingSupported?.() === true; } catch { return false; }
+}
+
+/**
+ * 开了「延后摘要」时状态块的位置:状态只记到最近一条有摘要的回复,放在它之后第一条没有摘要的回复之前。
+ * 往前最多看 delay+1 条没有摘要的回复(更早还缺摘要属于漏摘,不再往前挪)。
+ * 正在翻页重新生成的末尾回复不会发给正文模型,不算。
+ * 深度按酒馆的数法:从那条回复到最新一条回复之间随正文发送的消息数,加上之后那条用户消息。
+ * 只有最新一条没有摘要时得 2、最新一条已有摘要时得 1,与不延后时相同。
+ */
+function delayedStateDepth(chat: STMessage[], delay: number): number {
+  let latest = -1;
+  let anchor = -1;
+  let unsummarized = 0;
+  for (let i = chat.length - 1; i >= 0; i--) {
+    const m = chat[i];
+    if (!isTrackableAiMessage(m) || isBeingRegenerated(m)) continue;
+    if (latest < 0) latest = i;
+    if (leafValid(m)) break;
+    anchor = i;
+    if (++unsummarized > delay) break;
+  }
+  if (latest < 0) return STATE_INJECT_DEPTH_BEFORE_LATEST_AI;
+  if (anchor < 0) return STATE_INJECT_DEPTH_AFTER_LATEST_AI;
+  const toolCalls = toolCallingSupported();
+  let depth = 1;
+  for (let i = anchor; i <= latest; i++) {
+    const m = chat[i];
+    if (m && sentWithPrompt(m, toolCalls)) depth++;
+  }
+  return depth;
 }
 
 /** 构建统一森林视图:叶子(leafValid)+ 压缩节点,根 = 未被任何 childIds 引用者 */

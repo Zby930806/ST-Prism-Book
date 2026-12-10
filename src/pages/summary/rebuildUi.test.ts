@@ -41,6 +41,7 @@ const dependencies: Record<string, unknown> = {
   // 起始楼层输入框的 v-model 指令只管 DOM 同步，这里直接调用它的更新回调
   vue: { ...Vue, vModelText: {} },
   '@/memory/engine': engine, '@/memory/store': store, '@/st/context': context, '@/st/toast': notices,
+  '@/api/settings': settings,
   './pageCtx': pageCtx, './spectrum': spectrum, './view': view,
   '@/components/Icon.vue': empty, './FloorSpectrum.vue': empty, './SummaryPager.vue': empty,
   '@/components/ModalShell.vue': { default: ModalShell }, '@/components/ConfirmDialog.vue': { default: ConfirmDialog },
@@ -299,5 +300,26 @@ describe('全部重新摘要的界面', () => {
     await click(button(notice(), '知道了'));
     expect(meta(ctx)[REBUILD_RUN_KEY]).toBeUndefined();
     expect(notice()).toBeUndefined();
+  });
+});
+
+describe('未摘要楼层里「延后摘要」的说明', () => {
+  const NOTE = '已设置「延后摘要」';
+  it('设了延后摘要、开着自动摘要时说明最近几条回复先不写；不延后或自动摘要关着时不显示', async () => {
+    Object.assign(settings.apiSettings, { autoSummaryEnabled: true, summaryDelayFloors: 0 });
+    useChat(story(4, 2));
+    mountPage(); await nextTick();
+    const panel = () => byClass('bbs-backfill')!;
+    expect(textOf(panel())).toContain('未摘要楼层');
+    expect(textOf(panel())).not.toContain(NOTE);
+
+    settings.apiSettings.summaryDelayFloors = 1; await nextTick();
+    expect(textOf(panel())).toContain('已设置「延后摘要」（延后 1 条回复）：最近的几条回复先不写摘要，之后再出新回复时自动补上，不用手动补摘。');
+
+    settings.apiSettings.summaryDelayFloors = 2; await nextTick();
+    expect(textOf(panel())).toContain('（延后 2 条回复）');
+
+    settings.apiSettings.autoSummaryEnabled = false; await nextTick();
+    expect(textOf(panel())).not.toContain(NOTE);
   });
 });

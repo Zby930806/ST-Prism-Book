@@ -10,7 +10,7 @@ import EmptyState from '@/components/EmptyState.vue';
 import Icon from '@/components/Icon.vue';
 import IconButton from '@/components/IconButton.vue';
 import PageHeader from '@/components/PageHeader.vue';
-import { apiSettings } from '@/api/settings';
+import { apiSettings, normalizeSummaryDelay } from '@/api/settings';
 import { deleteLeafAt, deleteSummary, invalidateSummaryAncestors } from '@/memory/apply';
 import { estimateTokens } from '@/memory/budget';
 import { continuityNoteText } from '@/memory/continuity';
@@ -96,13 +96,16 @@ const holdShown = computed(() => {
     && engineState.lastError !== resummaryHold.message;
 });
 
-// 没有摘要时的说明:每条 AI 回复在发送下一条消息时摘要(开启「回复结束后立即摘要」时在回复结束后)
+// 没有摘要时的说明:每条 AI 回复在发送下一条消息时摘要(开启「回复结束后立即摘要」时在回复结束后;设了「延后摘要」时再晚几条回复)
 const emptyText = computed(() => {
+  const delay = normalizeSummaryDelay(apiSettings.summaryDelayFloors);
   const timing = !apiSettings.autoSummaryEnabled
     ? '自动摘要已关闭（设置 → 摘要设置），可用上方的「补摘」手动生成'
-    : apiSettings.summarizeOnReplyEnd
-      ? '每条 AI 回复会在回复结束后自动摘要（已开启「回复结束后立即摘要」）'
-      : '每条 AI 回复会在发送下一条消息时自动摘要（开启「回复结束后立即摘要」时在回复结束后）';
+    : delay
+      ? `每条 AI 回复会延后 ${delay} 条回复再自动摘要（已设置「延后摘要」）`
+      : apiSettings.summarizeOnReplyEnd
+        ? '每条 AI 回复会在回复结束后自动摘要（已开启「回复结束后立即摘要」）'
+        : '每条 AI 回复会在发送下一条消息时自动摘要（开启「回复结束后立即摘要」时在回复结束后）';
   return pendingFloors.value.length
     ? `上方列出了尚未摘要的楼层，点击楼层号即可生成。${timing}。`
     : `${timing}；已有的旧总结可在页面底部的「导入旧总结」中导入。`;

@@ -2,7 +2,7 @@ import { taskContextPrompt } from '@/memory/taskContext';
 import type { ChatMsg, ResponseObserver } from '@/api/client';
 import { hostGenerating, MAIN_API_TOKENS_SETTING, mainApiAvailable, requestCompletion, requestViaMainApi } from '@/api/client';
 import { ApiError, apiFailure, containsCompleteJson, describeFailure, isRetryable, looksLikeUnfinishedJson, partialReply, withContext } from '@/api/errors';
-import { apiSettings, engineActiveHere, getChannelForTask, normalizeBatchFullRecent, normalizeBatchMaxFloors } from '@/api/settings';
+import { apiSettings, engineActiveHere, getChannelForTask, normalizeBatchFullRecent, normalizeBatchMaxFloors, normalizeSummaryDelay, SUMMARY_DELAY_KEY } from '@/api/settings';
 import type { TaskType } from '@/api/settings';
 import type { STMessage, WorldInfoEntry } from '@/st/context';
 import { getContext, getCheckWorldInfo, getEjsTemplate, mainApiModelName, setMessageText } from '@/st/context';
@@ -527,20 +527,48 @@ export function pendingAiFloors(chat: STMessage[]): number[] {
 }
 
 /**
+ * 延后摘要(设置「延后摘要」,默认 0):自动摘要每次要写的那条回复往前挪几条。
+ * 0 时与以前相同:发消息时写上一条回复的,只有最后一条 AI 楼可以没有摘要。
+ * n 时往前挪 n 条:发消息时写往前数第 n+1 条回复的,最后 n+1 条 AI 楼可以没有摘要,更早的仍必须有。
+ * 每条回复仍各写一条摘要,只是晚写;手动补摘、批量补摘不受它影响。
+ */
+function summaryDelay(): number {
+  return normalizeSummaryDelay(apiSettings.summaryDelayFloors);
+}
+
+/** 这个聊天按几条「延后摘要」运行过(聊天元数据里的记录,见 SUMMARY_DELAY_KEY);没有记录为 0。 */
+function savedSummaryDelay(meta: Record<string, unknown> | undefined): number {
+  return normalizeSummaryDelay(meta?.[SUMMARY_DELAY_KEY]);
+}
+
+function writeSummaryDelay(delay: number): void {
+  const ctx = getContext();
+  const meta = ctx?.chatMetadata as Record<string, unknown> | undefined;
+  if (!ctx || !meta) return;
+  if (delay) meta[SUMMARY_DELAY_KEY] = delay;
+  else delete meta[SUMMARY_DELAY_KEY];
+  ctx.saveMetadataDebounced?.();
+}
+
+/**
  * 「洞」楼层:违反核心不变式「除最后一条 AI 外,其余 AI 楼都必须有有效摘要」的待摘 AI 楼。
  * = 末尾 AI 楼之前的所有待摘 AI 楼。末尾那条豁免——它刚定稿、本就还没摘,属正常待摘而非洞。
+ * 开了「延后摘要」时,末尾豁免的是最后 n+1 条 AI 楼(n 为延后的条数),洞从它们之前算起。
  *
  * 这是生成拦截的判据(见 handleGenerationIntercept)。注意:**不看保留窗口(keepRecent)**——
  * 窗口内的中间洞(如某楼摘要失败、或手动删了某楼摘要)同样破坏不变式,必须拦,
  * 否则后发的楼会在「前面缺摘」时照常生成,导致状态/计划注入错位(D2 注入位置假设了此不变式)。
  */
 export function holesExceptLast(chat: STMessage[]): number[] {
-  let lastAi = -1;
-  for (let i = chat.length - 1; i >= 0; i--) {
-    if (isAiFloor(chat[i])) { lastAi = i; break; }
+  let exempt = summaryDelay() + 1;
+  let boundary = -1;
+  for (let i = chat.length - 1; i >= 0 && exempt > 0; i--) {
+    if (!isAiFloor(chat[i])) continue;
+    boundary = i;
+    exempt--;
   }
-  if (lastAi < 0) return [];
-  return pendingAiFloors(chat).filter(i => i < lastAi);
+  if (boundary < 0) return [];
+  return pendingAiFloors(chat).filter(i => i < boundary);
 }
 
 /**
@@ -585,7 +613,8 @@ export function openingPendingFloor(chat: STMessage[]): number {
 }
 
 /**
- * 生成拦截器:每次「产出新正文」的生成前,守住不变式「除最后一条 AI 外其余都必须有摘要」。
+ * 生成拦截器:每次「产出新正文」的生成前,守住不变式「除最后一条 AI 外其余都必须有摘要」
+ * (开了「延后摘要」时是「除最后 n+1 条 AI 外」,见 holesExceptLast)。
  * 判据 = holesExceptLast(末尾 AI 之前的待摘楼层),按数量分流:
  *  - 0 个 → 放行。
  *  - 恰好 1 个 → 等待正在后台生成的摘要;若事件时序未启动它,拦截器自行补这一楼。
@@ -665,16 +694,52 @@ export async function handleGenerationIntercept(
   }
 
   let holes = holesExceptLast(chat);
+  // 「延后摘要」:记下这个聊天按几条延后在运行。设置调小后,原来按设置先不写的那几条回复一下子到期
+  // (最多相差的那几条,另加平时也会自动补的一条——上一轮没写成的),这里按顺序补上再往下判断,不当成漏摘拦截;
+  // 追上以后把记录调低。
+  const delay = summaryDelay();
+  const savedDelay = savedSummaryDelay(ctx.chatMetadata as Record<string, unknown> | undefined);
+  let catchUpFailed = false;
+  let caughtUp = false;
+  if (savedDelay > delay) {
+    if (holes.length > 1 && holes.length <= savedDelay - delay + 1) {
+      toast('「延后摘要」调小了，正在补写已经到期的摘要，请稍等…', 'info');
+      const chatId = ctx.getCurrentChatId();
+      const inflight = currentSummaryPromise();
+      if (inflight) await inflight;
+      if (chatStillOpen(chat, chatId)) {
+        for (const floor of holes) {
+          if (leafValid(chat[floor])) continue; // 在飞的那次已经写好这一条
+          if (busy) break;
+          await runSummary(floor);
+          if (!chatStillOpen(chat, chatId)) break;
+          if (!leafValid(chat[floor])) { catchUpFailed = true; break; } // 没写成:后面的不越过它先写,留给下面按漏摘处理
+        }
+      }
+      // 补写期间换了聊天:这次生成是给原来那个聊天的,不放行,也不动现在这个聊天的楼层和记录
+      if (!chatStillOpen(chat, chatId)) { abort(true); return true; }
+      holes = holesExceptLast(chat);
+      caughtUp = holes.length < 1;
+    }
+    if (holes.length < 1) writeSummaryDelay(delay);
+  } else if (delay > savedDelay) {
+    writeSummaryDelay(delay);
+  }
   if (holes.length < 1) {
     // 确保最新稳定 AI 楼已进入后台摘要;只有聊天末尾实际是 AI 时才跳过正在改写的末楼。
     // 通常事件监听器已经启动了它,busy 守卫会自动去重;这里是时序兜底。
     // 摘要借用主 API 时不在这里启动:它会和正文同时借用主 API,改在这次生成结束后摘(见 deferSummaryUntilGenerationEnds)。
-    if (!summaryUsesMainApi()) void maybeSummarizePrevAi(skipLastAi);
+    // 刚补写完到期的摘要时,事件监听器那次没有启动(缺口多于一个),这里才启动:等它的请求发出去再放行,同下面补完单个洞之后的做法。
+    if (!summaryUsesMainApi()) {
+      if (caughtUp) await maybeSummarizePrevAi(skipLastAi, true);
+      else void maybeSummarizePrevAi(skipLastAi);
+    }
     return false;
   }
 
   // 恰好 1 个洞:优先等后台任务;若事件时序未启动且引擎空闲,拦截器自行补。
-  if (holes.length === 1) {
+  // (上面补写到期的摘要时已经试过、没写成的那一条,这一次不再试,直接拦截。)
+  if (holes.length === 1 && !catchUpFailed) {
     const inflight = currentSummaryPromise();
     if (inflight) {
       toast('正在补摘上一层楼，请稍等…', 'info');
@@ -988,6 +1053,7 @@ function runDeferredSummary(): void {
  * 若存在多个旧洞,不自动消耗额度:直接早退,交给拦截器提示用户选择逐楼或批量补摘。
  * 只有正常的最新楼、或唯一旧洞会自动处理。唯一旧洞补完后,拦截器会另启最新稳定楼的
  * 单次后台摘要,恢复「摘要与正文生成并行」的正常节奏。
+ * 开了「延后摘要」时,上面说的「最后一条 AI」换成往前数第 n+1 条(见 summaryDelay),其余相同。
  */
 export async function maybeSummarizePrevAi(
   skipLastAi: boolean,
@@ -1010,8 +1076,11 @@ export async function maybeSummarizePrevAi(
   }
 
   // 可摘范围上界:发消息=最后一条 AI;翻页/重生=之前那条 AI(末尾易变,排除)。
-  const ceiling = prevAiFloor(chat, skipLastAi);
-  if (ceiling < 0) return;
+  // 开了「延后摘要」时再往前挪相应条数;回复还不够多时这次没有要写的,只跑收尾。
+  const latest = prevAiFloor(chat, skipLastAi);
+  if (latest < 0) return;
+  const delay = summaryDelay();
+  const ceiling = delay ? prevAiFloor(chat, skipLastAi, delay) : latest;
 
   // 范围内最早的待摘 AI 楼(洞优先);没有则仅跑收尾(隐藏窗口可能变化)。
   const pending = pendingAiFloors(chat);
@@ -1049,20 +1118,14 @@ export async function maybeSummarizePrevAi(
 /**
  * 找「上一条已定稿 AI 消息」的索引。
  * skipLastAi=false → 最后一条 AI 楼;skipLastAi=true → 跳过最后一条 AI 楼,取再之前那条。
- * 找不到返回 -1。
+ * back:在此基础上再往前数几条 AI 楼(「延后摘要」用)。找不到返回 -1。
  */
-export function prevAiFloor(chat: STMessage[], skipLastAi: boolean): number {
-  let lastAi = -1;
+export function prevAiFloor(chat: STMessage[], skipLastAi: boolean, back = 0): number {
+  let skip = (skipLastAi ? 1 : 0) + Math.max(0, back);
   for (let i = chat.length - 1; i >= 0; i--) {
-    if (isAiFloor(chat[i])) {
-      lastAi = i;
-      break;
-    }
-  }
-  if (lastAi < 0) return -1;
-  if (!skipLastAi) return lastAi;
-  for (let i = lastAi - 1; i >= 0; i--) {
-    if (isAiFloor(chat[i])) return i;
+    if (!isAiFloor(chat[i])) continue;
+    if (skip === 0) return i;
+    skip--;
   }
   return -1;
 }
@@ -3257,7 +3320,10 @@ async function refreshEditedReplyLeaf(): Promise<void> {
   if (chatStillOpen(snap.chat, snap.chatId) && getLeaf(snap.chat[snap.floor]) !== leaf) rememberReplyLeaf(snap.chat, snap.chatId, snap.floor);
 }
 
-/** 回复生成结束:为刚写完的这条回复写摘要;续写结束时按续写后的正文重写。chatId 是回复结束时的聊天,等待期间换了聊天就不再继续。 */
+/**
+ * 回复生成结束:为刚写完的这条回复写摘要;续写结束时按续写后的正文重写。chatId 是回复结束时的聊天,等待期间换了聊天就不再继续。
+ * 开了「延后摘要」时这里不用另外处理:maybeSummarizePrevAi 自己把要写的那条往前挪,刚写完的这条不会有摘要,下面的重写和快照也就不会发生。
+ */
 async function summarizeFinishedReply(chat: STMessage[], chatId: string | undefined): Promise<void> {
   if (!engineActiveHere() || !apiSettings.autoSummaryEnabled || !apiSettings.summarizeOnReplyEnd) return;
   // 上一次摘要还没结束(例如刚重抽,旧回复的摘要仍在请求)时先等它;旧回复已变,那次会放弃写入。
@@ -3466,4 +3532,7 @@ export function bindEngine(): void {
     () => { clearRecallInjection(); refreshInjection(); },
     { deep: true },
   );
+
+  // 「延后摘要」改了:当前状态在提示词里的位置跟着变(见 inject.ts 的 delayedStateDepth)。
+  watch(() => apiSettings.summaryDelayFloors, () => refreshInjection());
 }
