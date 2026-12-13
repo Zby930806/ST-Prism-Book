@@ -27,10 +27,10 @@ import { resolveKeepStart } from '../engine';
 import { renderHistoryNodes, selectHistoryNodesBefore } from '../inject';
 import { fmtItems, fmtNpcs, fmtPlans, fmtProtagonist, QUERY_REWRITE_SYSTEM, QUERY_REWRITE_TAIL } from '../prompts';
 import { memory } from '../store';
-import { cleanBody } from '../timeTag';
+import { cleanBody, withoutRegeneratingTail } from '../timeTag';
 import type { RecallRewriteStats } from './debug';
 import { EmbedError, fetchWithTimeoutRetry, RETRY_BACKOFF_MS, vectorFailure } from './embed';
-import { normalizeQueryRewriteContextChars, normalizeQueryRewriteMaxTokens, runtimeEndpoint } from './params';
+import { MAX_REWRITE_QUERIES, normalizeQueryRewriteContextChars, normalizeQueryRewriteMaxTokens, runtimeEndpoint } from './params';
 import {
   apiFailure, classifyHttpFailure, emptyReply, finishKind, interruptedReply, invalidResponse, networkFailure, sanitizeDetail, truncatedReply, type ApiError,
 } from '@/api/errors';
@@ -38,8 +38,6 @@ import {
   classifyTauriFailure, isTauriErrorReply, onTauriTavern, tauriEnvelope, tauriErrorMessage, tauriNetworkCode, tauriProviderWords, type TauriFailure,
 } from '@/api/tauriTavern';
 
-/** rewrite 模型最多取几条 query(对齐 Horae) */
-const MAX_QUERIES = 5;
 /** 单条 query 限长:超出整条丢弃(不截断,以免截掉句末的否定或条件) */
 const MAX_QUERY_LEN = 220;
 /** INTENT 限长:超出时清空,重排改用全部检索语句 */
@@ -423,7 +421,7 @@ export function parseResponse(text: string): ParsedRewrite {
       if (seen.has(key)) continue;
       seen.add(key);
       queries.push(q);
-      if (queries.length >= MAX_QUERIES) break;
+      if (queries.length >= MAX_REWRITE_QUERIES) break;
     }
   }
   return {
@@ -1291,8 +1289,9 @@ function raceWithHedge<T>(
  * 渠道地址、密钥可留空复用 embedding。
  * 超时不重试:召回在正文生成前阻塞,超时多半是服务商卡住;服务端出错或限流时仍按重试次数重试。
  * 公网地址第一次请求 12 秒还没返回时补发一次(见 raceWithHedge)。
+ * recallChat:召回开始时取好的聊天(见 recall.ts 的 RecallRun.sent);不给时自己取。
  */
-export async function rewriteQuery(signal?: AbortSignal): Promise<RewriteResult> {
+export async function rewriteQuery(signal?: AbortSignal, recallChat?: STMessage[]): Promise<RewriteResult> {
   const ep = runtimeEndpoint(resolveVectorModel('queryRewrite'), 'queryRewrite');
   if (!ep.model) throw new EmbedError('向量记忆还没有填写 Query 重写模型，请到「设置 → 向量记忆」里补全。', { kind: 'config' });
   const base = chatCompletionsBase(ep.url);
@@ -1303,8 +1302,8 @@ export async function rewriteQuery(signal?: AbortSignal): Promise<RewriteResult>
   }
   const endpoint = `${base}/chat/completions`;
 
-  const ctx = getContext();
-  const chat = ctx?.chat ?? [];
+  // 翻页重新生成时,末尾那条消息里还是被换掉那一页的正文,它不发给正文模型,检索语句也不照它写(与点「重新生成」读到的对话相同)
+  const chat = recallChat ?? withoutRegeneratingTail(getContext()?.chat ?? []);
   if (!chat.length) throw new Error('无对话上下文可重写');
 
   const built = buildMessages(chat, normalizeQueryRewriteContextChars(apiSettings.vector.queryRewriteContextChars));

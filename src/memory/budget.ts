@@ -1,8 +1,9 @@
 import { apiSettings } from '@/api/settings';
 import { getContext } from '@/st/context';
 import { chatShowsLedgerTags, LEDGER_PROTOCOL } from './ledgerProtocol';
-import { builtinTimeTagPrompt, formatRange, timeTagBaselineLine, timeTagPrompt } from './timeTag';
+import { builtinTimeTagPrompt, formatRange, timeTagBaselineLine, timeTagPrompt, withoutRegeneratingTail } from './timeTag';
 import { isAiFloor, resolveKeepStart } from './engine';
+import { normalizeRecallParams } from './vector/params';
 import { currentBundleHashes, currentVectorDb } from './vector/scope';
 
 /** 仅约束棱镜宝书自己的注入正文,不是模型 tokenizer 的精确计费。 */
@@ -45,18 +46,30 @@ export function budgetTotal(): number {
 
 /**
  * 本聊天这次生成前会不会召回:与 vector/recall.ts 的跳过条件同口径(向量记忆关闭、群聊、
- * 没有带入的旧档且没有楼层被推出保留窗口、AI 楼数未达「开始召回的 AI 楼数」时都不召回)。
- * 取不到聊天时按会召回处理,不挪份额。
+ * 没有带入的旧档且没有楼层被推出保留窗口、AI 楼数未达「开始召回的 AI 楼数」时都不召回;
+ * 正在翻页重新生成的末尾回复不算)。取不到聊天时按会召回处理,不挪份额。
  */
 export function recallMayRun(): boolean {
   if (!apiSettings.vector?.enabled) return false;
+  const cfg = normalizeRecallParams(apiSettings.vector.recall);
+  if (cfg.finalRecallCount === 0) return false;
   const chat = getContext()?.chat;
   if (!chat) return true;
   if (!currentVectorDb()) return false;
   if (currentBundleHashes().length > 0) return true;
-  if (resolveKeepStart(chat) === 0) return false;
-  const min = Math.max(0, Math.floor(Number(apiSettings.vector.recall?.minAiFloors) || 0));
-  return !(min > 0 && chat.filter(m => isAiFloor(m)).length < min);
+  const sent = withoutRegeneratingTail(chat);
+  if (resolveKeepStart(sent) === 0) return false;
+  const min = cfg.minAiFloors;
+  return !(min > 0 && sent.filter(m => isAiFloor(m)).length < min);
+}
+
+/**
+ * 发给正文模型的消息里有没有物品/变量旁注(有才需要只读账本说明)。
+ * 正在翻页重新生成的末尾回复不发给正文模型,它正文里的旁注不算;取不到聊天时按有处理。
+ */
+export function sentChatShowsLedgerTags(): boolean {
+  const chat = getContext()?.chat;
+  return chatShowsLedgerTags(chat ? withoutRegeneratingTail(chat) : chat);
 }
 
 /** 当前的份额分配;每次按最新的设置和聊天现算。 */
@@ -70,7 +83,7 @@ export function budgetLayout(): BudgetLayout {
   const timeTag = Math.max(estimateTokens(builtinTimeTagPrompt() + timeTagBaselineLine()), Math.floor(total * TIME_TAG_SHARE));
   const timeTagActual = estimateTokens(timeTagPrompt());
   const timeTagReserved = apiSettings.autoSummaryEnabled && timeTagActual <= timeTag ? timeTagActual : 0;
-  const ledgerReserved = chatShowsLedgerTags(getContext()?.chat) ? ledger : 0;
+  const ledgerReserved = sentChatShowsLedgerTags() ? ledger : 0;
   const pool = Math.max(0, total - timeTagReserved - ledgerReserved);
   return {
     total,

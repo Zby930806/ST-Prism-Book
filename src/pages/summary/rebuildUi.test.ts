@@ -16,6 +16,11 @@ import { batchState, currentSummaryPromise, REBUILD_RUN_KEY } from '@/memory/eng
 import * as store from '@/memory/store';
 import { memory, recomputeDerived } from '@/memory/store';
 import { createEmptyMemory, type LeafExtra } from '@/memory/types';
+import * as apply from '@/memory/apply';
+import * as injection from '@/memory/inject';
+import * as timeTag from '@/memory/timeTag';
+import * as labels from './labels';
+import type { SummaryRow } from './ctx';
 import * as pageCtx from './pageCtx';
 import * as spectrum from './spectrum';
 import * as view from './view';
@@ -41,7 +46,8 @@ const dependencies: Record<string, unknown> = {
   // 起始楼层输入框的 v-model 指令只管 DOM 同步，这里直接调用它的更新回调
   vue: { ...Vue, vModelText: {} },
   '@/memory/engine': engine, '@/memory/store': store, '@/st/context': context, '@/st/toast': notices,
-  '@/api/settings': settings,
+  '@/api/settings': settings, '@/memory/apply': apply, '@/memory/inject': injection, '@/memory/timeTag': timeTag, './labels': labels,
+  '@/components/SegmentedControl.vue': empty,
   './pageCtx': pageCtx, './spectrum': spectrum, './view': view,
   '@/components/Icon.vue': empty, './FloorSpectrum.vue': empty, './SummaryPager.vue': empty,
   '@/components/ModalShell.vue': { default: ModalShell }, '@/components/ConfirmDialog.vue': { default: ConfirmDialog },
@@ -58,6 +64,9 @@ function compile(file: string): Component {
   }, compiled);
   return compiled.default!;
 }
+const BatchDialog = compile('./BatchBackfillDialog.vue');
+const EditDialog = compile('./SummaryEditDialog.vue');
+const editor = Vue.shallowRef<{ open: (row: SummaryRow) => void }>();
 const Overview = compile('./SummaryOverview.vue');
 const Notice = compile('./RebuildNotice.vue');
 const Pending = compile('./PendingFloors.vue');
@@ -97,7 +106,7 @@ function mountPage() {
   app = renderer.createApp(defineComponent({
     setup() {
       provide(pageCtx.SUMMARY_PAGE, pageCtx.createSummaryPage());
-      return () => h('div', [h(Overview), h(Notice), h(Pending), h(Dialog)]);
+      return () => h('div', [h(Overview), h(Notice), h(Pending), h(Dialog), h(BatchDialog), h(EditDialog, { ref: editor })]);
     },
   }));
   app.mount(root);
@@ -314,12 +323,144 @@ describe('未摘要楼层里「延后摘要」的说明', () => {
     expect(textOf(panel())).not.toContain(NOTE);
 
     settings.apiSettings.summaryDelayFloors = 1; await nextTick();
-    expect(textOf(panel())).toContain('已设置「延后摘要」（延后 1 条回复）：最近的几条回复先不写摘要，之后再出新回复时自动补上，不用手动补摘。');
+    expect(textOf(panel())).toContain('已设置「延后摘要」（延后 1 条回复），到时自动摘要。');
 
     settings.apiSettings.summaryDelayFloors = 2; await nextTick();
     expect(textOf(panel())).toContain('（延后 2 条回复）');
 
     settings.apiSettings.autoSummaryEnabled = false; await nextTick();
     expect(textOf(panel())).not.toContain(NOTE);
+  });
+});
+
+describe('待补摘和正常等待分开处理', () => {
+  it('按真实 AI 楼而非缺口倒数，默认只补到期楼层，也能选全部或手动提前摘', async () => {
+    Object.assign(settings.apiSettings, { autoSummaryEnabled: true, summarizeOnReplyEnd: false, summaryDelayFloors: 1 });
+    const chat = story(5, 1);
+    chat[7] = ai('已经手动补上的楼');
+    const omitted = ai('番外', false);
+    omitted.extra!.bbs_omit = true;
+    chat.push(omitted);
+    useChat(chat);
+    mountPage(); await nextTick();
+    expect(textOf(byClass('bbs-backfill-btn')!)).toContain('补摘 2 层');
+    expect(textOf(byClass('bbs-waiting-chip')!)).toBe('#9');
+    await click(byClass('bbs-backfill-btn')!);
+    expect(textOf(dialog()!)).toContain('将补摘 2 层（跳过正常等待）');
+    await click(button(dialog(), '取消'));
+    await click(button(root, '全部补摘（含等待）'));
+    expect(textOf(dialog()!)).toContain('将补摘 3 层（包含正常等待）');
+    await click(button(dialog(), '取消'));
+    expect(client.requestViaMainApi).not.toHaveBeenCalled();
+    await click(byClass('bbs-backfill-btn')!);
+    await click(button(dialog(), '开始'));
+    await currentSummaryPromise(); await nextTick();
+    expect(leafOf(chat[3])).toBeTruthy();
+    expect(leafOf(chat[5])).toBeTruthy();
+    expect(leafOf(chat[9])).toBeUndefined();
+    expect(byClass('bbs-backfill-btn')!.props.disabled).toBe(true);
+    await click(byClass('bbs-waiting-chip')!);
+    await currentSummaryPromise(); await nextTick();
+    expect(leafOf(chat[9])).toBeTruthy();
+    expect(leafOf(omitted)).toBeUndefined();
+  });
+
+  it('立即摘要、关闭自动和延后摘要直接跟随用户设置', async () => {
+    Object.assign(settings.apiSettings, { autoSummaryEnabled: true, summarizeOnReplyEnd: false, summaryDelayFloors: 0 });
+    useChat(story(3, 2)); mountPage(); await nextTick();
+    expect(byClass('bbs-backfill-btn')!.props.disabled).toBe(true);
+    expect(textOf(byClass('bbs-waiting-chip')!)).toBe('#5');
+    settings.apiSettings.summarizeOnReplyEnd = true; await nextTick();
+    expect(byClass('bbs-waiting-chip')).toBeUndefined();
+    expect(textOf(byClass('bbs-backfill-btn')!)).toContain('补摘 1 层');
+    settings.apiSettings.summaryDelayFloors = 1; await nextTick();
+    expect(textOf(byClass('bbs-waiting-chip')!)).toBe('#5');
+    settings.apiSettings.autoSummaryEnabled = false; await nextTick();
+    expect(byClass('bbs-waiting-chip')).toBeUndefined();
+    expect(textOf(byClass('bbs-backfill-btn')!)).toContain('补摘 1 层');
+  });
+
+  it('没有正文的楼层单独列出，不算等待，也不虚报请求次数', async () => {
+    Object.assign(settings.apiSettings, { autoSummaryEnabled: true, summarizeOnReplyEnd: false, summaryDelayFloors: 0 });
+    const chat = story(1, 0);
+    chat[1].mes = '<think>没有正文</think>';
+    useChat(chat); mountPage(); await nextTick();
+    expect(byClass('bbs-waiting-chip')).toBeUndefined();
+    expect(byClass('bbs-backfill-btn')!.props.disabled).toBe(true);
+    expect(textOf(byClass('bbs-pending-bodyless')!)).toContain('#1');
+  });
+
+  it('手动提前摘失败的当前页不能误报为等待，翻到新分页不继承失败状态', async () => {
+    Object.assign(settings.apiSettings, { autoSummaryEnabled: true, summarizeOnReplyEnd: false, summaryDelayFloors: 0 });
+    const chat = story(1, 0);
+    useChat(chat); mountPage(); await nextTick();
+    vi.mocked(client.requestViaMainApi).mockRejectedValue(new Error('测试：模拟暂时失败'));
+    await click(byClass('bbs-waiting-chip')!);
+    await currentSummaryPromise(); await nextTick();
+    expect(byClass('bbs-waiting-chip')).toBeUndefined();
+    expect(textOf(byClass('bbs-backfill-btn')!)).toContain('补摘 1 层');
+    chat[1].swipe_id = 1;
+    recomputeDerived(); await nextTick();
+    expect(textOf(byClass('bbs-waiting-chip')!)).toBe('#1');
+    engine.engineState.lastError = '';
+  });
+});
+
+describe('联动核对上层总结', () => {
+  async function openLeaf() {
+    const chat = story(1);
+    useChat(chat);
+    const leaf = leafOf(chat[1])!;
+    memory.summaries = [
+      { id: 'B', childIds: ['A'], level: 2, createdAt: 2, text: '二次旧文', auto: true },
+      { id: 'A', childIds: [leaf.id], level: 1, createdAt: 1, text: '一次旧文', auto: true },
+    ];
+    mountPage(); await nextTick();
+    editor.value!.open({ id: leaf.id, key: 'leaf', text: leaf.text, msgIndex: 1, kind: 'leaf', level: 0, floorLo: 1, floorHi: 1 });
+    await nextTick();
+    return { chat, leaf };
+  }
+  const texts = () => all(dialog()!).filter(n => n.type === 'textarea');
+  const updateText = (index: number, value: string) => texts()[index].props['onUpdate:modelValue'](value);
+
+  it('按收纳顺序展示，保存时只改动明确改过的节点，保留结构和原编号', async () => {
+    const { leaf } = await openLeaf();
+    expect(textOf(dialog()!)).toContain('已并入 2 条上层总结');
+    expect(texts()).toHaveLength(3);
+    updateText(0, '逐楼更正'); updateText(1, '上层更正'); await nextTick();
+    await click(button(dialog(), '保存（含 1 条上层总结）'));
+    expect(leaf.text).toBe('逐楼更正');
+    expect(memory.summaries.map(s => [s.id, s.text, s.childIds])).toEqual([['B', '二次旧文', ['A']], ['A', '上层更正', [leaf.id]]]);
+    expect(client.requestViaMainApi).not.toHaveBeenCalled();
+    expect(dialog()).toBeUndefined();
+  });
+  it('上层可撤销，取消对所有节点都不写入', async () => {
+    const { leaf } = await openLeaf();
+    updateText(0, '未确认'); updateText(2, '未确认'); await nextTick();
+    await click(button(dialog(), '撤销本条修改'));
+    expect(button(dialog(), '保存')).toBeDefined();
+    await click(button(dialog(), '取消'));
+    expect(leaf.text).toBe('旧摘要');
+    expect(memory.summaries.map(s => s.text)).toEqual(['二次旧文', '一次旧文']);
+  });
+  it.each(['翻页', '同时改总结'])('%s 后阻止过期弹窗覆盖其他数据，保留草稿方便复制', async change => {
+    const { chat, leaf } = await openLeaf();
+    updateText(0, '改动'); updateText(1, '改动'); await nextTick();
+    if (change === '翻页') chat[1].swipe_id = 1;
+    else memory.summaries[0].text = '别处刚改过的内容';
+    await click(button(dialog(), '保存（含 1 条上层总结）'));
+    expect(leaf.text).toBe('旧摘要');
+    expect(memory.summaries[1].text).toBe('一次旧文');
+    expect(dialog()).toBeDefined();
+    expect(notices.toast).toHaveBeenCalledWith(expect.stringContaining('已经变化'), 'warning');
+  });
+  it('多父节点与循环引用只列一次，起点不作为自己的上层', () => {
+    memory.summaries = [
+      { id: 'A', childIds: ['leaf', 'C'], level: 1, createdAt: 1, text: '甲', auto: true },
+      { id: 'B', childIds: ['leaf'], level: 1, createdAt: 1, text: '乙', auto: true },
+      { id: 'C', childIds: ['A', 'B'], level: 2, createdAt: 1, text: '丙', auto: true },
+    ];
+    expect(apply.summaryAncestors('leaf').map(s => s.id)).toEqual(['A', 'B', 'C']);
+    expect(apply.summaryAncestors('A').map(s => s.id)).toEqual(['C']);
   });
 });

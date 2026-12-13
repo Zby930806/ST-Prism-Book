@@ -133,6 +133,15 @@ export function isBeingRegenerated(m: STMessage | undefined): boolean {
 }
 
 /**
+ * 发给正文模型的聊天:正在翻页重新生成的末尾回复不算。酒馆翻页生成时不发这条消息,点「重新生成」时则先把它删掉;
+ * 数楼层、读最近正文的地方用这一份,两种重抽看到的聊天相同。没有在翻页时原样返回传入的数组。
+ */
+export function withoutRegeneratingTail<T extends STMessage>(chat: T[]): T[] {
+  const tail = chat[chat.length - 1];
+  return tail && isBeingRegenerated(tail) ? chat.slice(0, -1) : chat;
+}
+
+/**
  * 当前「故事内最新时间」:从 chat 末尾往前扫,取第一条解析得到的时间(end 优先,缺则 start)。
  *
  * 为什么不直接用派生的 memory.state.time:那个只重放「已生成叶子」的楼层,最新几层没摘时就停在旧值。

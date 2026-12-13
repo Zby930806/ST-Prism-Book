@@ -1,5 +1,5 @@
-import { chatShowsLedgerTags, LEDGER_PROTOCOL } from './ledgerProtocol';
-import { fitHistoryUnits, fitMemoryUnits, fitTimeTagPrompt, type HistoryUnit } from './budget';
+import { LEDGER_PROTOCOL } from './ledgerProtocol';
+import { fitHistoryUnits, fitMemoryUnits, fitTimeTagPrompt, sentChatShowsLedgerTags, type HistoryUnit } from './budget';
 import { npcLocationLabel } from './npcLocation';
 /**
  * 把记忆注入回主对话上下文。
@@ -24,7 +24,7 @@ import { fmtInjuryReminder, type InjuryReminderSubject } from './injuryReminder'
 import { isNpcLabelName, npcMentioned } from './npcLabel';
 import { fmtNpcAffinity, fmtNpcIntimacyContext, fmtNpcTiesContext, NPC_AFFINITY_BRIEFING } from './npcRelations';
 import { memory, memoryWriteIssue } from './store';
-import { compactTimeLabel, formatRange, isBeingRegenerated, latestStoryTime, splitTimeLabel, timeTagPrompt } from './timeTag';
+import { compactTimeLabel, formatRange, isBeingRegenerated, latestStoryTime, splitTimeLabel, timeTagPrompt, withoutRegeneratingTail } from './timeTag';
 import { relativeTimeLabel, weekdayLabel, ageDisplay, calculateRelativeDays } from './timeRel';
 import { selectViewNodes, selectLifeDetailsForInjection, type ViewNode } from './select';
 import type { LeafExtra, MemItem, MemLifeDetail, MemNpc, MemProtagonist, MemScene, MemSecret, MemSummary, SceneFocus } from './types';
@@ -74,10 +74,14 @@ function isTrackableAiMessage(m: STMessage | undefined): boolean {
   return !m.is_system;
 }
 
-/** 触发匹配的近期上下文:最近几楼正文(新旧都可,含用户楼)拼一起,截断防暴。 */
+/**
+ * 触发匹配的近期上下文:最近几楼正文(新旧都可,含用户楼)拼一起,截断防暴。
+ * 正在翻页重新生成的末尾回复不算:它里面是被换掉那一页的正文,不发给正文模型。
+ */
 function recentContextText(): string {
-  const chat = getContext()?.chat;
-  if (!chat?.length) return '';
+  const all = getContext()?.chat;
+  if (!all?.length) return '';
+  const chat = withoutRegeneratingTail(all);
   const texts: string[] = [];
   for (let i = chat.length - 1; i >= 0 && texts.length < 6; i--) {
     const m = chat[i];
@@ -91,6 +95,7 @@ function recentContextText(): string {
  * 当前状态的注入位置:
  *  - 最新 AI 已有有效摘要 → 状态已包含它,放在它之后(D1)。
  *  - 最新 AI 尚无有效摘要 → 状态不包含它,保持放在它之前(D2)。
+ * 正在翻页重新生成的末尾回复不发给正文模型,不算「最新 AI」(点「重新生成」时酒馆已先把它删掉,两种重抽位置相同)。
  * 开了「延后摘要」时最近几条回复都还没写摘要,状态只记到它们之前,位置跟着往前挪(见 delayedStateDepth)。
  */
 function resolveStateInjectionDepth(chat: STMessage[] | null): number {
@@ -102,7 +107,7 @@ function resolveStateInjectionDepth(chat: STMessage[] | null): number {
     : 0;
   if (delay) return delayedStateDepth(chat, delay);
   for (let i = chat.length - 1; i >= 0; i--) {
-    if (!isTrackableAiMessage(chat[i])) continue;
+    if (!isTrackableAiMessage(chat[i]) || isBeingRegenerated(chat[i])) continue;
     return leafValid(chat[i]) ? STATE_INJECT_DEPTH_AFTER_LATEST_AI : STATE_INJECT_DEPTH_BEFORE_LATEST_AI;
   }
   return STATE_INJECT_DEPTH_BEFORE_LATEST_AI;
@@ -430,11 +435,11 @@ function oneLine(s: string | undefined): string {
 /** 主角档案中会注入的文字字段(锚点等派生数字不在其中)。 */
 const PROTAGONIST_TEXT_FIELDS = ['gender', 'age', 'identity', 'appearance', 'outfit', 'condition'] as const;
 
-/** 锚点楼层之后的回复楼层数(与可追踪 AI 楼同口径:不含番外楼、提示楼和原生系统楼)。 */
+/** 锚点楼层之后的回复楼层数(与可追踪 AI 楼同口径:不含番外楼、提示楼和原生系统楼;正在翻页重新生成的末尾回复也不算)。 */
 function aiFloorsAfter(chat: STMessage[] | null, floor: number): number {
   if (!chat) return 0;
   let count = 0;
-  for (let i = Math.max(0, floor + 1); i < chat.length; i++) if (isTrackableAiMessage(chat[i])) count++;
+  for (let i = Math.max(0, floor + 1); i < chat.length; i++) if (isTrackableAiMessage(chat[i]) && !isBeingRegenerated(chat[i])) count++;
   return count;
 }
 
@@ -975,7 +980,7 @@ export function buildInjectionText(): string {
 
 /** 只读账本协议:只在发给正文模型的消息里有物品/变量旁注时注入(取不到聊天时照常注入)。 */
 function ledgerInjectionText(): string {
-  return chatShowsLedgerTags(getContext()?.chat) ? LEDGER_PROTOCOL : '';
+  return sentChatShowsLedgerTags() ? LEDGER_PROTOCOL : '';
 }
 
 /** 按 ST 自身 tokenizer 不可用时的兜底口径估算文本 token 数。 */

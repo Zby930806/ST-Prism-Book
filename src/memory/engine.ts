@@ -20,14 +20,15 @@ import { rememberSummaryDiagnostic, resetSummaryDiagnostics, startSummaryDiagnos
 import { selectKnowledgeForSummary } from './knowledge';
 import { clearInjection, refreshInjection, renderHistoryNodes, selectHistoryNodesBefore } from './inject';
 import { batchSummaryChecklist, buildBatchSummaryPrompt, buildCharCardSystem, buildPersonaSystem, buildResummaryPrompt, buildSummaryPrompt, buildSummaryThinking, sendsContentBoundary, summaryMaxChars, usesBuiltinSummary, buildWorldInfoSystem, fmtItemLogInline, RESUMMARY_THINKING_PREFILL, selectRecentResolvedPlans } from './prompts';
-import { clampToTimeTags, cleanBody, explicitOpeningTime, hasStoryBody, INITIAL_TIME_ORIGIN_KEY, initialStoryTime, isBeingRegenerated, latestStoryTime, markRegenerating, parseTimeRange, storyTimeValue, syncTimeTagRegex, writeItemLogTag, writeVarLogTag } from './timeTag';
+import { clampToTimeTags, cleanBody, explicitOpeningTime, hasStoryBody, INITIAL_TIME_ORIGIN_KEY, initialStoryTime, isBeingRegenerated, latestStoryTime, markRegenerating, parseTimeRange, storyTimeValue, syncTimeTagRegex, withoutRegeneratingTail, writeItemLogTag, writeVarLogTag } from './timeTag';
 import { renderSourceHints, type SourceExcerpt } from './sourceHints';
 import { memory, memoryWriteIssue, checkCompatibility, onColdPagesLoaded, recomputeDerived, scheduleLeafFlush } from './store';
 import { legacyLeafIssue } from './compatibility';
+import { renumberPagesAfterDelete, writeCurrentLeaf } from './swipePages';
 import type { LeafConflict, LeafExtra, MemKnowledge, MemSummary, NpcEnrichment, StoredDelta, SummaryDelta } from './types';
 import { scheduleVectorIndex } from './vector';
 import { invalidateRecallCache } from './vector/cache';
-import { clearRecallInjection } from './vector/recall';
+import { clearRecallInjection, dropRecallInjection } from './vector/recall';
 import { clearRecallDebug } from './vector/debug';
 import { reactive, watch } from 'vue';
 import { ensureOpeningStoryTime } from './initialTime';
@@ -78,6 +79,34 @@ export const floorBackfillState = reactive({
   chatId: '',
 });
 let floorBackfillOwnerRunId: number | null = null;
+
+// 只用于摘要页分组。按消息对象和当前分页记住失败，不把失败写入聊天或设置，切页时不串到新回复。
+const failedSummaryPages = reactive(new WeakMap<STMessage, Set<number>>());
+export function summaryFailedOnPage(message: STMessage): boolean {
+  return failedSummaryPages.get(message)?.has(message.swipe_id ?? 0) ?? false;
+}
+function markSummaryFailed(message: STMessage | undefined): void {
+  if (!message || leafValid(message)) return;
+  const pages = failedSummaryPages.get(message);
+  const page = message.swipe_id ?? 0;
+  if (pages) pages.add(page);
+  else failedSummaryPages.set(message, new Set([page]));
+}
+function clearSummaryFailure(message: STMessage): void {
+  const pages = failedSummaryPages.get(message);
+  if (!pages) return;
+  pages.delete(message.swipe_id ?? 0);
+  if (!pages.size) failedSummaryPages.delete(message);
+}
+/** 删页事件里宿主可能已经切到新页，按明确的被删页码移动标记。 */
+function shiftSummaryFailures(message: STMessage, deleted: number): void {
+  const pages = failedSummaryPages.get(message);
+  if (!pages) return;
+  const remaining = new Set<number>();
+  for (const page of pages) if (page !== deleted) remaining.add(page > deleted ? page - 1 : page);
+  if (remaining.size) failedSummaryPages.set(message, remaining);
+  else failedSummaryPages.delete(message);
+}
 
 /**
  * 批量补摘运行状态(模块级单例,供 UI 跨「关窗重开」恢复进度/取消按钮)。
@@ -1010,6 +1039,11 @@ export async function setFloorOmit(floor: number, on: boolean): Promise<void> {
   }
   // 标为番外后这楼的摘要不再参与重放:上面的手动修改移到之前最近一条有效摘要。
   if (on) relocateManualOps(chat);
+  // 番外楼不算 AI 楼:保留窗口跟着变(标上时更早的一楼改发全文,取消时相反),这一楼自己的摘要也进出召回的范围。
+  // 记着的召回结果按原来的窗口算的,不再沿用;上一次召回注入的内容同删楼一样清掉;它在向量库里的条目交给对账处理。
+  invalidateRecallCache();
+  dropRecallInjection();
+  scheduleVectorIndex();
 
   // 标记随 chat 文件持久化;派生/注入/隐藏窗口按新口径重算。
   recomputeDerived();
@@ -1571,9 +1605,16 @@ function applyLeafForFloor(
   const rebuildRun = extras.rebuildRun ?? previous?.rebuildRun;
   if (rebuildRun) leaf.rebuildRun = rebuildRun;
   if (replaceLeaf) invalidateSummaryAncestors(replaceLeaf.id);
-  chat[aiFloor].extra = { ...(chat[aiFloor].extra ?? {}), bbs_leaf: leaf };
+  writeCurrentLeaf(chat[aiFloor], leaf);
+  clearSummaryFailure(chat[aiFloor]);
   // 叶子正文/摘要已变 → 召回读到的向量内容会变,立即失效召回缓存(防重生成/翻页复用旧召回)。
-  invalidateRecallCache();
+  // 例外:仍发全文的回复(保留窗口内)新写下的摘要。窗口内的摘要不参与召回,记着的结果里不会有它;
+  // 每一轮照常为上一条回复写的那条就是这种,这里作废的话,发消息后的头一次重新生成、翻页总要把召回整个重跑。
+  // (它带来的名册、在场人物变化只影响关键词一路和在场加权的排序,不为此重新召回。)
+  // 改写已有的摘要、给窗口外的楼层补写的摘要照旧作废。窗口按写下这一刻的聊天算:新回复已经在写时会偏后一条,
+  // 「保留最近 AI 消息数」很小时上一条回复可能因此算作窗口外而作废,只是少省一次召回。
+  if (replaceLeaf || aiFloor < resolveKeepStart(withoutRegeneratingTail(chat))) invalidateRecallCache();
+  if (replaceLeaf) dropRecallInjection();
 
   if (!apiSettings.summaryOnlyMode) {
     // 把本楼物品净变动写进正文 </bbs_end> 之后(<bbs_items> 旁注,正则隐藏、不进副API摘要)。
@@ -1853,6 +1894,7 @@ async function runSummaryInner(aiFloor: number, options: RunSummaryOptions = {})
   if (busy) { console.log('[棱镜宝书] runSummary 早退:busy'); return; }
   const sender = resolveSender('summary');
   if ('error' in sender) {
+    markSummaryFailed(getContext()?.chat?.[aiFloor]);
     engineState.lastError = sender.error;
     console.log('[棱镜宝书] runSummary 早退:', sender.error);
     return;
@@ -1867,12 +1909,14 @@ async function runSummaryInner(aiFloor: number, options: RunSummaryOptions = {})
   }
   // 旧摘要没有记录分页、这一楼又不在第一页:不能确定旧摘要属于哪一页,不摘要也不覆盖(翻回第一页即恢复)
   if (!options.replaceLeaf && legacyLeafIssue(chat[aiFloor]?.extra?.bbs_leaf, chat[aiFloor])) {
+    markSummaryFailed(chat[aiFloor]);
     engineState.lastError = `楼层 #${aiFloor} 的旧摘要没有记录分页，不能确定属于当前哪一页，这一页不摘要、不注入，也不覆盖旧摘要；翻回第一页即恢复。`;
     engineState.lastFailure = null;
     return;
   }
   console.log('[棱镜宝书] runSummary 即将发请求,', sender.label);
 
+  const source = chat[aiFloor], swipe = source.swipe_id;
   busy = true;
   engineState.running = true;
   engineState.lastError = '';
@@ -1882,7 +1926,10 @@ async function runSummaryInner(aiFloor: number, options: RunSummaryOptions = {})
     if (options.checkResummary !== false) await checkResummary();
   } catch (e) {
     if (options.quietIfSourceChanged && e instanceof SourceChangedError) console.log('[棱镜宝书] 摘要期间这层正文已变化,放弃写入,新内容另行摘要:', aiFloor);
-    else recordFailure(e);
+    else {
+      if (!(e instanceof SourceChangedError) && chat[aiFloor] === source && source.swipe_id === swipe) markSummaryFailed(source);
+      recordFailure(e);
+    }
   } finally {
     busy = false;
     engineState.running = false;
@@ -2193,6 +2240,7 @@ async function batchBackfillWork(opts: BatchBackfillOpts): Promise<BatchBackfill
   // 总结失败就停下(原因已写入 lastError),免得后面的请求带着越积越长的摘要继续发。
   let consolidationFailed = false;
   const queue: BatchStep[] = [...plan.steps];
+  let attempting: readonly number[] = [];
   // 逐楼摘要之间的总结偶尔失败(网络、服务商临时故障)、之后又合并成功时,清掉这条已过时的报错,
   // 免得批量全部完成后摘要页仍显示「总结未完成」。暂停自动重发(截断等)的批次保留原因。
   let resummaryError = '';
@@ -2220,6 +2268,7 @@ async function batchBackfillWork(opts: BatchBackfillOpts): Promise<BatchBackfill
             : `有楼层被改动，${jobName}已停止。`);
         }
       }
+      attempting = step.floors;
       batchState.stage = step.lite ? 'lite' : 'full';
       if (step.lite) {
         // 一组合并摘要最终没写全时:先保存缺口之前的楼层;其余对半拆开重试,拆到一层改为逐层完整摘要,仍失败才停下。
@@ -2257,6 +2306,7 @@ async function batchBackfillWork(opts: BatchBackfillOpts): Promise<BatchBackfill
         if (pass.failed) resummaryError = engineState.lastError;
         else if (pass.made) clearStaleResummaryError();
       }
+      attempting = [];
       batchState.done = done;
       batchState.stepsDone++;
       batchState.lastDoneAt = Date.now();
@@ -2265,6 +2315,10 @@ async function batchBackfillWork(opts: BatchBackfillOpts): Promise<BatchBackfill
     // 结束时把能合并的都合并完(可能跨多层);失败写 lastError,不影响已落的叶子。
     if (!cancelled && !consolidationFailed && await consolidateAll()) clearStaleResummaryError();
   } catch (e) {
+    for (const f of attempting) {
+      const source = queued.get(f);
+      if (source && chat[f] === source.message && chat[f].swipe_id === source.swipe && chat[f].mes === source.text) markSummaryFailed(chat[f]);
+    }
     recordFailure(e);
   } finally {
     busy = false;
@@ -2485,7 +2539,8 @@ async function summarizeLiteChunk(chat: STMessage[], floors: number[], sender: S
       lite: true,
       v: 1,
     };
-    chat[floor].extra = { ...(chat[floor].extra ?? {}), bbs_leaf: leaf };
+    writeCurrentLeaf(chat[floor], leaf);
+    clearSummaryFailure(chat[floor]);
   }
   if (items.rest.length) console.log('[棱镜宝书] 合并摘要只写全了一部分,其余楼层拆小重试:', items.rest);
   if (items.items.size) {
@@ -3238,8 +3293,13 @@ function reactToChatMutation(syncHidden = false): void {
   // 缓存立即失效、索引另行防抖；UI/派生重算仍按下方 200ms 合并。
   scheduleVectorIndex();
   if (reactTimer) clearTimeout(reactTimer);
+  const scheduledIn = getContext()?.chat;
+  const hadMessages = !!scheduledIn?.length;
   reactTimer = setTimeout(() => {
     reactTimer = null;
+    // 酒馆重载当前聊天时(原版 1.13.5、1.14 删页之后就会)先把聊天清空、读回来再填,数组、元数据、聊天 id 都还是原来的:
+    // 这期间清理会把全部总结当成残缺的删掉。重载完由 CHAT_CHANGED 刷新。
+    if (hadMessages && getContext()?.chat === scheduledIn && !scheduledIn?.length) return;
     pruneAndReport('mutation');
     recomputeDerived(); // 删叶/陈旧 → 物品/计划回退;UI(derivedMeta)更新
     if (syncHidden && engineActiveHere() && apiSettings.autoSummaryEnabled) {
@@ -3254,11 +3314,23 @@ function reactToChatMutation(syncHidden = false): void {
   }, 200);
 }
 
+/** 刚删过回复某一页的聊天(见 MESSAGE_SWIPE_DELETED 的监听):随后那次清理按删页说明,「翻页」事件先清理再做兼容检查。 */
+let pageDeletedIn: { chat: STMessage[]; chatId: string | undefined } | null = null;
+/** 取走删页标记:是不是正打开着的这个聊天刚删过页。 */
+function takePageDeleted(): boolean {
+  const mark = pageDeletedIn;
+  pageDeletedIn = null;
+  const ctx = getContext();
+  return !!mark && mark.chat === ctx?.chat && mark.chatId === ctx?.getCurrentChatId?.();
+}
+
 /**
  * 叶子失效 → 删包含它的整条祖先压缩链,并说明作废了几条总结(在酒馆里直接删楼时没有别的提示)。
- * cause 为 cold:读入 TT 酒馆没载入的回复分页之后,补做读入期间暂停的清理(见 store.ts 的 scheduleColdPageLoad)。
+ * cause 为 cold:读入 TT 酒馆没载入的回复分页之后,补做读入期间暂停的清理(见 store.ts 的 scheduleColdPageLoad);
+ * page:删掉了回复的某一页(刚删过页之后的那次 mutation 清理也算)。
  */
-function pruneAndReport(cause: 'mutation' | 'cold'): void {
+function pruneAndReport(cause: 'mutation' | 'cold' | 'page'): void {
+  if (cause === 'mutation' && takePageDeleted()) cause = 'page';
   const before = memory.summaries.map(s => ({ id: s.id, level: s.level }));
   pruneBrokenComps();
   const kept = new Set(memory.summaries.map(s => s.id));
@@ -3266,8 +3338,9 @@ function pruneAndReport(cause: 'mutation' | 'cold'): void {
   if (!removed.length) return;
   const levels = [...new Set(removed.map(s => s.level))].sort((a, b) => a - b)
     .map(level => `L${level} ${removed.filter(s => s.level === level).length} 条`).join('、');
-  toast(cause === 'mutation'
-    ? `楼层删除后，包含其摘要的 ${removed.length} 条总结（${levels}）已作废；逐楼摘要保留，之后会按设置重新合并。`
+  const what = `包含其摘要的 ${removed.length} 条总结（${levels}）已作废；逐楼摘要保留，之后会按设置重新合并。`;
+  toast(cause === 'page' ? `删掉回复的一页后，${what}`
+    : cause === 'mutation' ? `楼层删除后，${what}`
     : `包含已失效摘要的 ${removed.length} 条总结（${levels}）已作废；逐楼摘要保留，之后会按设置重新合并。`, 'info');
 }
 
@@ -3357,7 +3430,10 @@ function moveManualOps(evictFloor?: number): void {
  *  - GENERATION_AFTER_COMMANDS:酒馆选出要发送的楼层之前,同步一次滑动隐藏(syncWindowBeforeGeneration)。
  *  - GENERATION_ENDED(可选「回复结束后立即摘要」,默认关):回复一结束就摘这条回复;之后续写或编辑,按新内容重写。
  *  - MESSAGE_SWIPED / MESSAGE_EDITED:数据随消息跟随 → reactToChatMutation(清坏链+重算+刷新),不在此处生成。
- *  - MESSAGE_DELETED:同上,并同步一次滑动隐藏/取消隐藏。
+ *    删页之后的那次 MESSAGE_SWIPED 先清理作废的总结,再做兼容检查。
+ *  - MESSAGE_SWIPE_DELETED:删掉某一页后,各页上按页码认的摘要和召回记录跟着改号;被删那一页的摘要并进了总结时,
+ *    那几条总结作废(同删楼);再刷新一次(有的版本删别的页时不发 MESSAGE_SWIPED)。
+ *  - MESSAGE_DELETED:同上,并同步一次滑动隐藏/取消隐藏;上一次召回注入的内容先清掉(见 dropRecallInjection)。
  *  - CHAT_CHANGED:store 负责重载,这里刷新注入。
  */
 export function bindEngine(): void {
@@ -3455,7 +3531,35 @@ export function bindEngine(): void {
   }
 
   // 以下三事件只让数据/UI 跟随,不主动生成摘要。
-  if (et.MESSAGE_SWIPED) es.on(et.MESSAGE_SWIPED, () => { checkCompatibility(); moveManualOps(); reactToChatMutation(); });
+  // 删页之后的这次翻页:先清理随被删那一页作废的总结,再做兼容检查(否则会当成残缺的总结进只读保护)
+  if (et.MESSAGE_SWIPED) es.on(et.MESSAGE_SWIPED, () => {
+    if (takePageDeleted()) pruneAndReport('page');
+    checkCompatibility(); moveManualOps(); reactToChatMutation();
+  });
+  // 删掉一条回复的某一页(「删除这一页」、/delswipe、TT 的选页窗口):后面各页往前挪了一位,按页码认的记录跟着改号,
+  // 否则挪上来那一页的摘要失效、别的页带过来的旧副本却可能对上新位置(见 swipePages.ts,各版本酒馆发事件时的状态也在那里)。
+  // 消息上的摘要是被删那一页的时,先把它上面的手动修改移到之前最近一条有效摘要(同重新生成)。
+  // 只读保护期间照样换算页码(不换算的话保护解除后页码就错开了),只是不移手动修改、不清理总结。
+  // 被删那一页的摘要已经并进总结时,那几条总结作废(同删楼):消息上已经不是被删那一页的数据时这里就清理;
+  // 还是的话(原版删显示中的那一页),由随后的「翻页」事件在兼容检查之前清理,或由下面那次刷新清理,哪个先到算哪个。
+  // 有的版本删别的页时不再发「翻页」事件,所以这里总要刷新一次(与随后的「翻页」事件合并)。
+  if (et.MESSAGE_SWIPE_DELETED) es.on(et.MESSAGE_SWIPE_DELETED, (data?: { messageId?: unknown; swipeId?: unknown; newSwipeId?: unknown }) => {
+    const ctx = getContext();
+    const chat = ctx?.chat;
+    const floor = Number(data?.messageId);
+    const deleted = Number(data?.swipeId);
+    const message = Number.isInteger(floor) ? chat?.[floor] : undefined;
+    if (!chat || !message || message.is_user || !Number.isInteger(deleted) || deleted < 0) return;
+    const next = data?.newSwipeId;
+    shiftSummaryFailures(message, deleted);
+    const result = renumberPagesAfterDelete(message, deleted, typeof next === 'number' && Number.isInteger(next) && next >= 0 ? next : undefined);
+    if (result.evict) moveManualOps(floor);
+    if (!memoryWriteIssue()) {
+      pageDeletedIn = { chat, chatId: ctx?.getCurrentChatId?.() };
+      pruneAndReport('page');
+    }
+    reactToChatMutation();
+  });
   // 编辑消息:先把该楼正文里 <bbs_items> 旁注的改动反向同步回叶子 delta(用户手改物品),
   // 再走通用善后(清坏链/重算/刷新)。延迟一拍确保 ST 已把编辑写回 chat[messageId].mes。
   if (et.MESSAGE_EDITED) {
@@ -3468,7 +3572,8 @@ export function bindEngine(): void {
       }, 0);
     });
   }
-  if (et.MESSAGE_DELETED) es.on(et.MESSAGE_DELETED, () => reactToChatMutation(true));
+  // 删掉楼层:上一次召回注入的内容是照删楼前的剧情取回的,先清掉(下一次生成前会重新召回或沿用记着的结果)
+  if (et.MESSAGE_DELETED) es.on(et.MESSAGE_DELETED, () => { dropRecallInjection(); reactToChatMutation(true); });
 
   // TT 酒馆读完没载入的回复分页、重新核对之后(见 memory/coldPages.ts):补做读入期间暂停的清理,刷新派生和注入
   onColdPagesLoaded(() => {
@@ -3497,6 +3602,7 @@ export function bindEngine(): void {
     es.on(et.CHAT_CHANGED, () => {
       // 记忆重载由 store 的 CHAT_CHANGED 监听负责;此处仅在其后刷新注入
       markRegenerating(null);
+      pageDeletedIn = null; // 删页标记属于上个聊天
       replyEnd.reset(); // 还没收尾的那次生成属于上个聊天
       summaryAfterGeneration = false; // 推迟的摘要属于上个聊天
       clearRecallInjection(); // 切聊天先抹掉上个聊天的召回残留(新聊天下次生成再重算)
@@ -3531,6 +3637,18 @@ export function bindEngine(): void {
     () => [apiSettings.summaryOnlyMode, apiSettings.memoryBudgetTokens, apiSettings.prompts.timeTag, apiSettings.injection],
     () => { clearRecallInjection(); refreshInjection(); },
     { deep: true },
+  );
+
+  // 继续写不会触发新召回，模型、条数或启用状态改变时立即清空旧内容并重算预算。
+  watch(
+    () => [apiSettings.vector, apiSettings.keepRecent],
+    () => { clearRecallInjection(); refreshInjection(); },
+    { deep: true },
+  );
+  // 不将密钥或其摘要写入缓存。实际切换凭据时只让既有缓存失效。
+  watch(
+    () => [apiSettings.vector.embedding.key, apiSettings.vector.queryRewrite.key, apiSettings.vector.rerank.key],
+    () => invalidateRecallCache(),
   );
 
   // 「延后摘要」改了:当前状态在提示词里的位置跟着变(见 inject.ts 的 delayedStateDepth)。

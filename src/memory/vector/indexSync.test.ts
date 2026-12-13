@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
     vector: { enabled: true, embedding: { model: 'emb-A' } },
   },
   reconcile: vi.fn(), upsert: vi.fn(), updatePayload: vi.fn(), clearScope: vi.fn(),
-  embed: vi.fn(), invalidate: vi.fn(),
+  embed: vi.fn(), invalidate: vi.fn(), invalidateIfMissing: vi.fn(),
 }));
 vi.mock('@/st/context', () => ({ getContext: () => mocks.context }));
 vi.mock('@/api/settings', () => ({ apiSettings: mocks.settings, engineActiveHere: () => mocks.active }));
@@ -29,7 +29,7 @@ vi.mock('./store', () => ({
 // 每批 2 条,便于用少量叶子验证逐批写入
 vi.mock('./embed', () => ({ EMBED_BATCH: 2, embedTexts: mocks.embed, encodeFloat32Base64: () => 'AA' }));
 vi.mock('./scope', () => ({ currentVectorDb: () => 'db', currentChatId: () => 'c1' }));
-vi.mock('./cache', () => ({ invalidateRecallCache: mocks.invalidate }));
+vi.mock('./cache', () => ({ invalidateRecallCache: mocks.invalidate, invalidateRecallCacheIfMissing: mocks.invalidateIfMissing }));
 
 import { clearVectorIndex, collectLeaves, ensureRecallIndex, forgetRejectedLeaves, rebuildVectorIndex, syncVectorIndex, vectorIndexBlockReason } from './index';
 import { indexModelIssue, readIndexModel } from './indexModel';
@@ -212,6 +212,27 @@ describe('逐批写入', () => {
   });
 });
 
+describe('对账删掉向量时,召回结果交给缓存按候选判断', () => {
+  it('删掉了条目:把这个聊天现在全部有效摘要的 id 交过去,不直接作废', async () => {
+    useChat([user('一'), ai('a', 'L1'), user('二'), ai('b', 'L2'), user('三'), { ...ai('c', 'L3'), extra: {} }]);
+    mocks.reconcile.mockResolvedValueOnce({ deleted: 1, missing: [], stalePayload: [] });
+    await syncVectorIndex();
+    expect(mocks.invalidateIfMissing).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateIfMissing.mock.calls[0][0]).toBe('c1');
+    expect([...mocks.invalidateIfMissing.mock.calls[0][1]]).toEqual(['L1', 'L2']);
+    expect(mocks.invalidate).not.toHaveBeenCalled();
+  });
+
+  it('没有删掉条目、也没有全文或时间变化时,不动召回结果', async () => {
+    useChat([user('一'), ai('a', 'L1'), user('二'), ai('b', 'L2')]);
+    mocks.reconcile.mockResolvedValueOnce({ deleted: 0, missing: ['L2'], stalePayload: [] });
+    mocks.embed.mockResolvedValueOnce(vectors(1));
+    await syncVectorIndex();
+    expect(mocks.invalidateIfMissing).not.toHaveBeenCalled();
+    expect(mocks.invalidate).not.toHaveBeenCalled();
+  });
+});
+
 describe('召回前补索引的等待上限', () => {
   it('超过上限时先返回剩余条数,索引在后台继续', async () => {
     useChat([user('一'), ai('a', 'L1'), user('二'), ai('b', 'L2'), user('三'), ai('c', 'L3')]);
@@ -293,5 +314,14 @@ describe('记录建索引用的 Embedding 模型', () => {
     expect(mocks.embed.mock.calls.length).toBeGreaterThanOrEqual(3);
     expect(readIndexModel('db', 'chat:c1')?.model).toBe('emb-B');
     expect(indexModelIssue('db', 'chat:c1', 'emb-B')).toBe('');
+  });
+});
+
+describe('聊天里没有消息时', () => {
+  it('不对账：酒馆重载当前聊天时会先把聊天清空、读回来再填，这时对账会把这个聊天的向量全删掉', async () => {
+    useChat([]);
+    allMissing();
+    expect(await syncVectorIndex()).toMatchObject({ embedded: 0, payloadUpdated: 0 });
+    expect(mocks.reconcile).not.toHaveBeenCalled();
   });
 });

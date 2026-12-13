@@ -6,7 +6,7 @@ import Icon from '@/components/Icon.vue';
 import { onTauriTavern, TT_EXPORT_HINT } from '@/api/tauriTavern';
 import { getContext } from '@/st/context';
 import { toast } from '@/st/toast';
-import { applySettingsImport, describeImportPlan, downloadSettingsBackup, parseSettingsBackup, planSettingsImport, type ImportPlan } from '@/settingsBackup';
+import { applySettingsImport, describeImportPlan, downloadSettingsBackup, parseSettingsBackup, planSettingsImport, type BackupMode, type ImportPlan } from '@/settingsBackup';
 import { computed, ref, shallowRef } from 'vue';
 import { TONE_CLASS, type Notice } from '../notice';
 
@@ -26,12 +26,12 @@ const planSource = computed(() => {
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-function exportSettings() {
+function exportSettings(mode: BackupMode) {
   try {
-    const name = downloadSettingsBackup();
+    const name = downloadSettingsBackup(new Date(), mode);
     notice.value = onTauriTavern()
-      ? { tone: 'busy', text: `已交给 TT 酒馆保存 ${name}（已去掉密钥和自定义请求头）。${TT_EXPORT_HINT}` }
-      : { tone: 'ok', text: `已导出 ${name}（已去掉密钥和自定义请求头）。` };
+      ? { tone: 'busy', text: `已交给 TT 酒馆保存 ${name}。${TT_EXPORT_HINT}` }
+      : { tone: 'ok', text: `已导出 ${name}。` };
   } catch (e) {
     notice.value = { tone: 'error', text: '导出失败：' + errorText(e) };
   }
@@ -110,14 +110,21 @@ function confirmImport() {
 
 <template>
   <Collapsible class="prism-settings-card" title="设置备份" :open="false">
-    <p class="prism-card-intro">导出或导入棱镜宝书的全部设置，包括副 API 渠道、摘要与注入、向量记忆、提示词、排除名单，以及札记、规划和世界书的设置。导出的文件不含 API 密钥和自定义请求头；导入时，地址与本机是同一个服务器的保留本机已填写的，地址换了服务器的需要重新填写。</p>
+    <p class="prism-card-intro">两种备份都移除密钥字段、自定义请求头和地址中的登录信息，都保留设置、提示词、变量模板、排除名单和服务器路径。发给别人前请检查其中的私人内容。</p>
 
     <div class="bbs-backup-row">
       <div class="bbs-backup-text">
-        <span class="bbs-field-label">导出设置</span>
-        <p class="bbs-backup-desc">下载一个 .json 文件。文件名带导出日期，文件内注明已去掉密钥。</p>
+        <span class="bbs-field-label">分享设置</span>
+        <p class="bbs-backup-desc">省略全部自定义请求体、地址查询参数和片段。导入时，目标服务器未变才沿用本机原有的密钥、请求头和省略的请求体。</p>
       </div>
-      <button class="bbs-btn bbs-btn-primary" type="button" @click="exportSettings"><Icon name="download" />导出设置</button>
+      <button class="bbs-btn bbs-btn-primary" type="button" @click="exportSettings('share')"><Icon name="download" />导出分享版</button>
+    </div>
+    <div class="bbs-backup-row">
+      <div class="bbs-backup-text">
+        <span class="bbs-field-label">自用迁移</span>
+        <p class="bbs-backup-desc">保留能解析的请求体和普通地址参数，去掉常见认证字段和地址片段。自定义内容仍可能含有私密信息，请勿直接转发。</p>
+      </div>
+      <button class="bbs-btn" type="button" @click="exportSettings('personal')"><Icon name="download" />导出自用版</button>
     </div>
     <div class="bbs-backup-row">
       <div class="bbs-backup-text">

@@ -4,7 +4,7 @@ import * as context from '@/st/context';
 import type { STContext, STMessage } from '@/st/context';
 import * as notices from '@/st/toast';
 import { __setColdSwipeHost, coldRef, completeCopy, isColdMessage, readColdRecord, type ColdRef, type ColdSwipeHost } from '@/st/coldSwipes';
-import { pruneBrokenComps } from './apply';
+import { deleteLeafAt, deleteSummarySubtrees, editLeafAt, pruneBrokenComps } from './apply';
 import { coldPageInfo, loadColdPages } from './coldPages';
 import { checkCompatibility, compatibilityState, loadMemory, memory, memoryWriteIssue, onColdPagesLoaded, waitForColdPages } from './store';
 import { createEmptyMemory, MEMORY_KEY, MEMORY_VERSION, type LeafExtra, type MemSummary } from './types';
@@ -388,5 +388,58 @@ describe('载入记忆(TT 酒馆打开了冷分页)', () => {
     expect(pruneBrokenComps()).toBe(true);
     expect(memory.summaries).toEqual([]);
     expect(host.saveMetadataDebounced).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('当前回复上的手动修改', () => {
+  const pages = (m: STMessage) => (m as STMessage & { swipe_info: ({ extra: NonNullable<STMessage['extra']> } | null)[] }).swipe_info;
+
+  it('编辑当前页同时更新分页记录，冷页仍为空位，其他插件和另一页不改', async () => {
+    const { full, chat, raw } = scenario();
+    useChat(chat, raw);
+    const tt = fakeTT(full);
+    loadMemory();
+    await waitForColdPages(15_000);
+    const m = chat[0];
+    const page = pages(m)[1]!;
+    page.extra.foreign = { keep: true };
+    expect(editLeafAt(0, '南站会合', '下午', '傍晚')).toBe(true);
+    expect(page.extra.bbs_leaf).toMatchObject({ text: '南站会合', timeStart: '下午', delta: { time: '傍晚' } });
+    expect(page.extra.bbs_leaf).not.toBe(m.extra!.bbs_leaf);
+    expect(page.extra.foreign).toEqual({ keep: true });
+    expect(pages(m)[0]).toBeNull();
+    await tt.hydrateMessageSwipes(m);
+    expect(pages(m)[0]!.extra.bbs_leaf).toEqual(leaf('a0', 0));
+    expect(pages(m)[1]!.extra.bbs_leaf?.text).toBe('南站会合');
+    expect(memory.summaries.map(s => s.id)).toEqual(['S1']);
+  });
+
+  it('删除同步清掉当前页上的同一份摘要，不让它撑住失效的上层总结，保留冷页的总结', async () => {
+    const { full, chat, raw } = scenario([summary('S2', ['b0', 'b1']), { ...summary('S3', ['S2']), level: 2 }]);
+    useChat(chat, raw);
+    const tt = fakeTT(full);
+    loadMemory();
+    await waitForColdPages(15_000);
+    const m = chat[0];
+    const page = pages(m)[1]!;
+    page.extra.foreign = '其他插件';
+    expect(deleteLeafAt(0)).toBe(true);
+    expect(page.extra).toEqual({ foreign: '其他插件' });
+    expect(memory.summaries.map(s => s.id)).toEqual(['S1']);
+    await tt.hydrateMessageSwipes(m);
+    expect(pages(m)[0]!.extra.bbs_leaf).toEqual(leaf('a0', 0));
+    expect(pages(m)[1]!.extra.bbs_leaf).toBeUndefined();
+  });
+
+  it('批量删除也不在原版的当前分页留下旧副本，别页不动', () => {
+    const { full, raw } = scenario([summary('S2', ['b0', 'b1'])]);
+    useChat(full, raw);
+    loadMemory();
+    expect(deleteSummarySubtrees(['S2'])).toMatchObject({ leaves: 2, summaries: 1 });
+    for (const i of [0, 1]) {
+      expect(pages(full[i])[1]!.extra.bbs_leaf).toBeUndefined();
+      expect(pages(full[i])[0]!.extra.bbs_leaf).toEqual(leaf('a' + i, 0));
+    }
+    expect(pages(full[2])[1]!.extra.bbs_leaf).toEqual(leaf('b2', 1));
   });
 });

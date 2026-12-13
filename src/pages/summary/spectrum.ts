@@ -4,13 +4,13 @@
  * 光谱：每层 AI 回复一格，按它在记忆中保留的细节分档——发原文（保留窗口内）、逐楼摘要、
  * 已并入总结、已并入二次及以上总结；另有待补摘与番外。相邻同档的楼层合成一段。
  */
-export type FloorState = 'raw' | 'leaf' | 'l1' | 'l2' | 'pending' | 'omit';
+export type FloorState = 'raw' | 'leaf' | 'l1' | 'l2' | 'waiting' | 'pending' | 'omit';
 
 /** 图例与说明的顺序：从细节最多到最少，再到缺口和番外。 */
-export const FLOOR_STATES: FloorState[] = ['raw', 'leaf', 'l1', 'l2', 'pending', 'omit'];
+export const FLOOR_STATES: FloorState[] = ['raw', 'leaf', 'l1', 'l2', 'waiting', 'pending', 'omit'];
 
 export const FLOOR_STATE_LABEL: Record<FloorState, string> = {
-  raw: '原文', leaf: '逐楼摘要', l1: '总结', l2: '二次总结', pending: '待补摘', omit: '番外',
+  raw: '原文', leaf: '逐楼摘要', l1: '总结', l2: '二次总结', waiting: '正常等待', pending: '待处理', omit: '番外',
 };
 
 export interface SpectrumSummary {
@@ -27,6 +27,7 @@ export interface SpectrumInput {
   floors: number[];
   omit: ReadonlySet<number>;
   pending: ReadonlySet<number>;
+  waiting?: ReadonlySet<number>;
   /** 保留窗口起点：楼层号不小于它的 AI 回复发原文 */
   keepStart: number;
   /** 楼层 → 有效逐楼摘要的 id */
@@ -81,7 +82,7 @@ export function floorSpectrum(input: SpectrumInput): Spectrum {
   input.floors.forEach((floor, index) => {
     let state: FloorState;
     if (input.omit.has(floor)) state = 'omit';
-    else if (input.pending.has(floor)) state = 'pending';
+    else if (input.pending.has(floor)) state = input.waiting?.has(floor) ? 'waiting' : 'pending';
     else if (floor >= input.keepStart) state = 'raw';
     else {
       const leaf = input.leafOf.get(floor);

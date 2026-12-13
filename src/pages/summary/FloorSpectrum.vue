@@ -9,8 +9,10 @@ import { computed, useId } from 'vue';
 import { isRealAiReply, resolveKeepStart } from '@/memory/engine';
 import { derivedMeta, memory } from '@/memory/store';
 import { getContext } from '@/st/context';
+import { useSummaryPage } from './pageCtx';
 import { FLOOR_STATE_LABEL, FLOOR_STATES, floorSpectrum, type SpectrumRun } from './spectrum';
 
+const { pendingGroups } = useSummaryPage();
 const ids = { gap: useId(), omit: useId() };
 const patternOf = (state: string) => state === 'pending' ? ids.gap : state === 'omit' ? ids.omit : '';
 
@@ -27,7 +29,7 @@ const spectrum = computed(() => {
   });
   const leafOf = new Map(derivedMeta.leaves.filter(leaf => !leaf.stale).map(leaf => [leaf.msgIndex, leaf.id]));
   return floorSpectrum({
-    floors, omit, pending: new Set(derivedMeta.pendingFloors), keepStart: resolveKeepStart(chat),
+    floors, omit, pending: new Set(derivedMeta.pendingFloors), waiting: new Set(pendingGroups.value.waiting), keepStart: resolveKeepStart(chat),
     leafOf, summaries: memory.summaries,
   });
 });
@@ -79,6 +81,7 @@ function runTitle(run: SpectrumRun): string {
 .bbs-spectrum .is-raw { background: var(--bbs-ink); }
 .bbs-spectrum .is-leaf { background: var(--bbs-accent); opacity: 0.88; }
 .bbs-spectrum .is-l1 { background: var(--bbs-accent); opacity: 0.55; }
+.bbs-spectrum .is-waiting { background: var(--bbs-ink-muted); opacity: 0.6; }
 .bbs-spectrum .is-l2 { background: var(--bbs-accent); opacity: 0.28; }
 .bbs-spectrum-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 .bbs-spectrum-fill { display: block; width: 100%; height: 100%; }

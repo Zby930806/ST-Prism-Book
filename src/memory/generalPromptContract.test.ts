@@ -47,16 +47,16 @@ describe('v0.10 共享事实边界与冲突消除', () => {
     // 未接入设置页的宏说明已删除
     expect(p).not.toHaveProperty('QUERY_REWRITE_MACROS');
   });
-  it('检索重写固定5条查询,示例也是5条;不再按需减少条数', () => {
-    expect(p.QUERY_REWRITE_SYSTEM).toContain('固定写5条查询');
-    expect(p.QUERY_REWRITE_SYSTEM).toContain('之后恰好5行');
-    expect(p.QUERY_REWRITE_TAIL).toContain('之后恰好5行');
+  it('检索重写沿用原有容量，明确追问、复杂场景按需拆分，不要求凑满或照抄示例', () => {
     for (const text of [p.QUERY_REWRITE_SYSTEM, p.QUERY_REWRITE_TAIL]) {
-      expect(text).not.toMatch(/按需1—3|不硬凑数量|只给一条/);
+      expect(text).toContain('最多5条');
+      expect(text).toContain('明确追问');
+      expect(text).toContain('更正');
+      expect(text).toContain('不凑数');
+      expect(text).not.toMatch(/固定写|恰好5行|^Q: /m);
     }
-    const example = p.QUERY_REWRITE_SYSTEM.slice(p.QUERY_REWRITE_SYSTEM.indexOf('例(人名只演示格式)'));
-    expect(example.match(/^Q: /gm)).toHaveLength(5);
-    expect(example.match(/^INTENT: (.+)$/m)?.[1].length).toBeLessThanOrEqual(200);
+    expect(p.QUERY_REWRITE_SYSTEM).toContain('开放续写');
+    expect(p.QUERY_REWRITE_SYSTEM).toContain('不因同名或同场');
   });
   it('地点建档不再允许以短期现场状态凑描述', () => {
     // 1.4.4 起建点不要求描述:写不出稳定特征就只建节点,描述仍不收临时状态

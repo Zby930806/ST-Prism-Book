@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 批量补摘确认弹窗：待补摘较多时可选「较早楼层合并摘要」，按当前数字显示请求次数。
- * 由概览的「补摘」打开时补全部；由「未摘要楼层」里的一段打开时只补这一段。
+ * 由概览的「补摘」打开时跳过正常等待，选择「全部补摘」则包括等待；由「未摘要楼层」里的一段打开时只补这一段。
  */
 import ModalShell from '@/components/ModalShell.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
@@ -15,7 +15,7 @@ const BATCH_MODE_OPTIONS: { value: 'lite' | 'full'; label: string }[] = [
 
 const page = useSummaryPage();
 const { editingBlocked } = page;
-const { batchConfirmOpen, batchScope, batchFloors, batchCanMerge, batchMode, batchRecentInput, batchGroupInput, batchLiteText, runBatchBackfill } = page.batch;
+const { batchConfirmOpen, batchScope, includeWaiting, batchFloors, batchCanMerge, batchMode, batchRecentInput, batchGroupInput, batchLiteText, runBatchBackfill } = page.batch;
 const scopeLabel = computed(() => {
   const floors = batchFloors.value;
   if (!batchScope.value || !floors.length) return '';
@@ -26,7 +26,7 @@ const scopeLabel = computed(() => {
 <template>
   <ModalShell v-if="!editingBlocked" :open="batchConfirmOpen" :title="scopeLabel ? '补摘这一段' : '批量补摘'" class="bbs-batch-modal" @close="batchConfirmOpen = false">
     <p v-if="scopeLabel" class="bbs-field-hint bbs-batch-intro">补摘 {{ scopeLabel }} 这一段的 {{ batchFloors.length }} 层，按楼层顺序处理。可中途取消，在当前一步完成后停止。</p>
-    <p v-else class="bbs-field-hint bbs-batch-intro">共有 {{ batchFloors.length }} 层楼没有摘要，按楼层顺序处理。可中途取消，在当前一步完成后停止。</p>
+    <p v-else class="bbs-field-hint bbs-batch-intro">将补摘 {{ batchFloors.length }} 层{{ includeWaiting ? '（包含正常等待）' : '（跳过正常等待）' }}，按楼层顺序处理。可中途取消，在当前一步完成后停止。</p>
     <template v-if="batchCanMerge">
       <SegmentedControl v-model="batchMode" class="bbs-batch-toggle" :options="BATCH_MODE_OPTIONS" label="补摘方式" block />
       <template v-if="batchMode === 'lite'">

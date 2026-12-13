@@ -7,10 +7,12 @@ import { mergeProtagonistDelta } from './protagonist';
 import { applyNpcAffinity, cleanNpcAffinityLevel } from './npcRelations';
 import { memory, memoryWriteIssue, assertMemoryWritable, recomputeDerived, saveMemory, scheduleColdPageLoad, scheduleLeafFlush } from './store';
 import { coldPageInfo } from './coldPages';
+import { writeCurrentLeaf } from './swipePages';
 import { readItemsTagText, writeItemLogTag, writeVarLogTag } from './timeTag';
 import { calculateRelativeDays, parseStoryDate } from './timeRel';
 import { scheduleVectorIndex } from './vector';
 import { invalidateRecallCache } from './vector/cache';
+import { dropRecallInjection } from './vector/slot';
 import { createEmptyMemory, NPC_ENRICH_FIELDS } from './types';
 import type { BaibaiMemory, ItemDelta, ItemLogEntry, JsonValue, KnowledgeOp, LeafExtra, LifeDetailAdd, LifeDetailUpdate, MemLifeDetail, MemNpc, MemPlan, MemScene, MemSecret, MemSummary, NpcAffinity, NpcDelta, NpcEnrichment, NpcPresence, NpcRename, PlanResolveItem, PlanUpdate, ProtagonistDelta, SceneDelta, SceneFocus, SceneOp, SceneReparent, SecretAdd, SecretUpdate, StoredDelta, SummaryDelta, VarOp, VarTemplate, VarTier } from './types';
 
@@ -2214,7 +2216,7 @@ export function syncItemLogFromMessage(index: number): boolean {
     };
   } else delete leaf.delta.items;
 
-  chat[index].extra = { ...(chat[index].extra ?? {}), bbs_leaf: leaf };
+  writeCurrentLeaf(chat[index], leaf);
 
   // 正文旁注重写成规范格式(用规范化后的 delta 重新渲染)
   if (!apiSettings.summaryOnlyMode) {
@@ -2655,7 +2657,7 @@ export function appendOpToLatestLeaf(op: StoredDelta): boolean {
   leaf.manualOps = target;
 
   // 重设 extra 引用以确保持久化带上改动
-  chat[index].extra = { ...(chat[index].extra ?? {}), bbs_leaf: leaf };
+  writeCurrentLeaf(chat[index], leaf);
 
   recomputeDerived();
   pruneBrokenComps();
@@ -2688,7 +2690,7 @@ export function appendOpsToFloorLeaves(entries: { floor: number | null; op: Stor
     const existingLifeDetails = incoming.lifeDetails?.add?.length ? deriveBeforeManualOps(chat, index).lifeDetails : undefined;
     if (!mergeManualOps(target, incoming, existingLifeDetails)) continue;
     leaf.manualOps = target;
-    chat[index].extra = { ...(chat[index].extra ?? {}), bbs_leaf: leaf };
+    writeCurrentLeaf(chat[index], leaf);
     written++;
   }
   if (!written) return 0;
@@ -2753,14 +2755,14 @@ export function relocateManualOps(chat: STMessage[], evictFloor?: number): boole
       ? deriveBeforeManualOps(chat, j).lifeDetails : undefined;
     for (const ops of moving.values()) mergeManualOps(target, cloneDelta(ops), existingLifeDetails);
     targetLeaf.manualOps = target;
-    chat[j].extra = { ...(chat[j].extra ?? {}), bbs_leaf: targetLeaf };
+    writeCurrentLeaf(chat[j], targetLeaf);
     // 从原处移除:当前页与各分页上同一叶子的副本
     const strip = (leaf: unknown): void => {
       if (isRecord(leaf) && typeof leaf.id === 'string' && moving.has(leaf.id) && 'manualOps' in leaf) delete leaf.manualOps;
     };
     if (current && moving.has(current.id)) {
       strip(current);
-      m.extra = { ...(m.extra ?? {}), bbs_leaf: current };
+      writeCurrentLeaf(m, current);
     }
     for (const page of swipePages(m)) if (isRecord(page) && isRecord(page.extra)) strip(page.extra.bbs_leaf);
     changed = true;
@@ -3044,7 +3046,7 @@ export function appendEnrichmentToLatestLeaf(entry: NpcEnrichment): boolean {
     if (clean.source === 'manual') same.source = 'manual';
   } else list.push(clean);
   leaf.enriched = list;
-  chat[index].extra = { ...(chat[index].extra ?? {}), bbs_leaf: leaf };
+  writeCurrentLeaf(chat[index], leaf);
   recomputeDerived();
   scheduleLeafFlush();
   return true;
@@ -3110,16 +3112,22 @@ export function removeScene(path: string[]): boolean {
   return appendOpToLatestLeaf({ scenes: { ops: [{ op: 'remove', path: clean }] } });
 }
 
+/** 手动删改后，缓存和已经交给宿主的旧文字都不能再用。 */
+function invalidateEditedRecall(): void {
+  invalidateRecallCache();
+  dropRecallInjection();
+}
+
 /** 删除某条消息上的叶子(清 extra),然后级联删坏链 + 重算 + 落盘 */
 export function deleteLeafAt(index: number): boolean {
   assertMemoryWritable();
   const chat = getContext()?.chat;
   if (!chat || !chat[index]?.extra?.bbs_leaf) return false;
-  delete (chat[index].extra as Record<string, unknown>).bbs_leaf;
+  writeCurrentLeaf(chat[index], undefined);
   recomputeDerived();
   pruneBrokenComps();
   scheduleLeafFlush();
-  invalidateRecallCache(); // 叶子没了 → 召回不该再命中含它的旧结果
+  invalidateEditedRecall(); // 叶子没了 → 召回不该再命中含它的旧结果
   scheduleVectorIndex(); // 叶子没了 → 对账删掉它的向量,免得被继续召回
   return true;
 }
@@ -3145,10 +3153,10 @@ export function editLeafAt(index: number, text: string, timeStart: string, timeE
   if (e) leaf.delta.time = e;
   else if (s) leaf.delta.time = s;
   else delete leaf.delta.time;
-  chat[index].extra = { ...(chat[index].extra ?? {}), bbs_leaf: leaf };
+  writeCurrentLeaf(chat[index], leaf);
   recomputeDerived();
   scheduleLeafFlush();
-  invalidateRecallCache(); // 摘要变了 → 召回结果会变,先失效再重算
+  invalidateEditedRecall(); // 摘要变了 → 召回结果会变,先失效再重算
   scheduleVectorIndex(); // 正文变了 → docHash 变,防抖重 embed,召回及时用上新内容
   return true;
 }
@@ -3179,13 +3187,13 @@ export function editLeafFull(
   else if (s) delta.time = s;
   else delete delta.time;
   leaf.delta = delta;
-  chat[index].extra = { ...(chat[index].extra ?? {}), bbs_leaf: leaf };
+  writeCurrentLeaf(chat[index], leaf);
   // 编辑改了 delta → 同步重写该楼正文的 <bbs_items>/<bbs_vars> 旁注(否则旁注停留在上次摘要的旧值),
   // 与 applyLeafForFloor 落叶时同口径:物品净变动以「本楼之前状态」为基准算 from→to,变量直接渲染命令。
   rewriteFloorTags(chat, index, delta);
   recomputeDerived();
   scheduleLeafFlush();
-  invalidateRecallCache(); // 摘要正文/时间变了 → 失效旧召回
+  invalidateEditedRecall(); // 摘要正文/时间变了 → 失效旧召回
   scheduleVectorIndex(); // 正文变了 → docHash 变,防抖重 embed
   return true;
 }
@@ -3228,7 +3236,7 @@ export function editPlan(
   if (typeof patch.content === 'string' && !patch.content.trim()) return false;
   if (patch.createdTime !== undefined) {
     add.createdTime = patch.createdTime.trim() || undefined;
-    chat[src.index].extra = { ...(chat[src.index].extra ?? {}), bbs_leaf: src.leaf };
+    writeCurrentLeaf(chat[src.index], src.leaf);
   }
   const plan = deriveMemory(chat).plans.find(p => p.id === planIdStr);
   const content = typeof patch.content === 'string' ? patch.content.trim() : undefined;
@@ -3266,8 +3274,8 @@ export function editPlan(
     if (content !== undefined) current.content = content;
     // update 中的空字符串是清除期限，不能删键使旧期限复活。
     if (targetTime !== undefined) current.targetTime = current === add ? targetTime || undefined : targetTime;
-    chat[src.index].extra = { ...(chat[src.index].extra ?? {}), bbs_leaf: src.leaf };
-    if (currentIndex !== src.index) chat[currentIndex].extra = { ...chat[currentIndex].extra, bbs_leaf: getLeaf(chat[currentIndex])! };
+    writeCurrentLeaf(chat[src.index], src.leaf);
+    if (currentIndex !== src.index) writeCurrentLeaf(chat[currentIndex], getLeaf(chat[currentIndex])!);
   }
   recomputeDerived();
   scheduleLeafFlush();
@@ -3279,11 +3287,18 @@ export function editPlan(
  * 故只改 text 字段即可,无需 recompute。
  */
 export function editSummary(id: string, text: string): boolean {
+  return editSummaryTexts(new Map([[id, text]]));
+}
+
+/** 一次提交明确改动过的总结。先确认所有目标都还在，再更新并保存一次。 */
+export function editSummaryTexts(edits: ReadonlyMap<string, string>): boolean {
   assertMemoryWritable();
-  const comp = memory.summaries.find(s => s.id === id);
-  if (!comp) return false;
-  comp.text = text.trim();
+  if (!edits.size) return true;
+  const targets = memory.summaries.filter(s => edits.has(s.id));
+  if (targets.length !== edits.size) return false;
+  for (const target of targets) target.text = edits.get(target.id)!.trim();
   saveMemory();
+  invalidateEditedRecall();
   return true;
 }
 
@@ -3359,7 +3374,7 @@ export function deleteSummarySubtrees(rootIds: string[]): DeleteSummarySubtreesR
     for (const message of chat) {
       const leaf = getLeaf(message);
       if (!leaf || !leafIds.has(leaf.id)) continue;
-      delete (message.extra as Record<string, unknown>).bbs_leaf;
+      writeCurrentLeaf(message, undefined);
       leaves++;
     }
   }
@@ -3375,9 +3390,32 @@ export function deleteSummarySubtrees(rootIds: string[]): DeleteSummarySubtreesR
 
   if (summaries > 0) saveMemory();
   if (leaves > 0) scheduleLeafFlush();
-  if (leaves > 0) invalidateRecallCache(); // 叶子被删 → 失效召回缓存
+  if (leaves > 0) invalidateEditedRecall(); // 叶子被删 → 失效召回缓存
   if (leaves > 0) scheduleVectorIndex();
   return { leaves, summaries, imported };
+}
+
+/** 由近到远列出直接及间接收纳了该节点的总结。按 id 去重，旧数据有环也能退出。 */
+export function summaryAncestors(childId: string): MemSummary[] {
+  if (!childId) return [];
+  const parents = new Map<string, MemSummary[]>();
+  for (const summary of memory.summaries) {
+    for (const child of summary.childIds ?? []) {
+      const group = parents.get(child) ?? [];
+      group.push(summary);
+      parents.set(child, group);
+    }
+  }
+  const seen = new Set([childId]);
+  const result: MemSummary[] = [];
+  for (const id of seen) {
+    for (const parent of parents.get(id) ?? []) {
+      if (seen.has(parent.id)) continue;
+      seen.add(parent.id);
+      result.push(parent);
+    }
+  }
+  return result;
 }
 
 /**
@@ -3389,19 +3427,7 @@ export function deleteSummarySubtrees(rootIds: string[]): DeleteSummarySubtreesR
 export function invalidateSummaryAncestors(childId: string): number {
   assertMemoryWritable();
   if (!childId) return 0;
-  const affected = new Set<string>([childId]);
-  let found = true;
-  while (found) {
-    found = false;
-    for (const summary of memory.summaries) {
-      if (affected.has(summary.id)) continue;
-      if (summary.childIds.some(id => affected.has(id))) {
-        affected.add(summary.id);
-        found = true;
-      }
-    }
-  }
-
+  const affected = new Set([childId, ...summaryAncestors(childId).map(s => s.id)]);
   const before = memory.summaries.length;
   memory.summaries = memory.summaries.filter(summary => !affected.has(summary.id));
   const removed = before - memory.summaries.length;

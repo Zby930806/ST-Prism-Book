@@ -38,6 +38,7 @@ vi.mock('../inject', () => ({ selectInjectionNodes: () => mocks.historyLeaves.ma
 vi.mock('../prompts', () => ({ MEMORY_BRIEFING_NOTE: '〔开头说明〕', MEMORY_BRIEFING_END: '〔私密简报结束〕旧的长结束语' }));
 vi.mock('../timeTag', () => ({
   cleanBody: (s: string) => s, compactTimeLabel: (s: string) => s, latestStoryTime: () => '', splitTimeLabel: () => ({}),
+  withoutRegeneratingTail: (chat: unknown[]) => chat,
 }));
 vi.mock('../timeRel', () => ({ relativeTimeLabel: () => '' }));
 vi.mock('./index', () => ({ ensureRecallIndex: mocks.index, collectLeaves: () => mocks.leaves }));
@@ -82,7 +83,7 @@ beforeEach(() => {
   Object.assign(mocks.vector.queryRewrite, { timeoutSec: 90, retries: 1 });
   mocks.historyUnlimited = false;
   mocks.historyLeaves = [];
-  mocks.leaves = [];
+  mocks.leaves = [leaf(1, 'L1的摘要'), leaf(2, 'L2的摘要')];
   Object.assign(mocks.memory, { npcs: [], items: [], scenes: [] });
   useChat();
   clearRecallInjection();
@@ -172,9 +173,10 @@ describe('召回流程', () => {
 
   it('本聊天命中的楼层号按当前聊天重新定位', async () => {
     const chat: STMessage[] = Array.from({ length: 8 }, (_, i) => ({ name: i % 2 ? 'AI' : 'User', is_user: i % 2 === 0, is_system: false, mes: `第${i}楼` }));
-    chat[7] = { ...chat[7], extra: { bbs_leaf: { id: 'L7', text: '摘要', delta: {}, swipe: 0 } as never } };
+    chat[7] = { ...chat[7], extra: { bbs_leaf: { id: 'L7', text: 'L7的摘要', delta: {}, swipe: 0 } as never } };
     chat.push({ name: 'User', is_user: true, is_system: false, mes: '继续' });
     useChat(chat);
+    mocks.leaves = [leaf(7, 'L7的摘要')];
     mocks.search.mockResolvedValue({ results: [vecHit('L7', 0.9, { msgIndex: 120 })] });
     await runVectorRecall();
     const d = snapshotRecallDebug();
@@ -189,15 +191,15 @@ describe('召回流程', () => {
     mocks.historyLeaves = ['L1'];
     mocks.vector.recall = { ...RECALL, keywordRoute: true };
     mocks.memory.scenes = [{ name: '灰塔' }];
-    mocks.leaves = [leaf(1, '灰塔顶层的旧事')];
+    mocks.leaves = [leaf(1, '灰塔顶层的旧事'), leaf(2, 'L2的摘要')];
     mocks.rewrite.mockResolvedValue({ intent: '去灰塔', queries: ['灰塔'] });
-    mocks.search.mockResolvedValue({ results: [vecHit('L1', 0.9), vecHit('L2', 0.9)] });
+    mocks.search.mockResolvedValue({ results: [vecHit('L1', 0.9, {document: '灰塔顶层的旧事'}), vecHit('L2', 0.9)] });
     await runVectorRecall();
     const d = snapshotRecallDebug();
     expect(d.keyword).toEqual([]);
     expect(d.rerank.find(h => h.leafId === 'L1')).toMatchObject({ tier: 'drop', dropReason: 'history', inHistory: true });
     expect(d.rerank.find(h => h.leafId === 'L2')).toMatchObject({ tier: 'brief' });
-    expect(injected()).not.toContain('L1的摘要');
+    expect(injected()).not.toContain('灰塔顶层的旧事');
   });
 
   it('没有填写 Rerank 模型时写明没有重排,只发摘要', async () => {

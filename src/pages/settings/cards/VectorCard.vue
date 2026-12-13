@@ -162,10 +162,10 @@ async function doClearIndex() {
     <Collapsible title="召回参数" :open="false">
       <div class="bbs-vec-recall" :class="{ 'is-disabled': !apiSettings.vector.enabled }">
         <p class="bbs-field-hint">
-          先按 embedding 相似度从全部索引中选出得分最高的若干条（开启关键词召回时，名字匹配的本聊天摘要也作为候选），交给 rerank 打分后分两档：rerank 得分达到阈值的发送原文（含这一段里主角的发言和 AI 回复），超出「召回全文数」的改发摘要；其余 embedding 相似度达到阈值的发送摘要。两档合计不超过「最终召回条数」。没有重排时只按 embedding 相似度发送摘要。「记忆注入预算」为 0（默认，不限制）时召回内容不截断，已在历史摘要中原样发送的楼层不再按摘要召回；填写预算后召回占其中 15%（含固定说明文字）：原文放不下时改发这一段的摘要，摘要也放不下时不注入。
+          先按 embedding 相似度从全部索引中选出得分最高的若干条（开启关键词召回时，名字匹配的本聊天摘要也作为候选），交给 rerank 打分后分两档：rerank 得分达到阈值的发送原文（含这一段里主角的发言和 AI 回复），超出「召回全文数」的改发摘要；其余 embedding 相似度达到阈值的发送摘要。两档合计不超过「最终召回条数」。没有重排时只按 embedding 相似度发送摘要。「记忆注入预算」为 0（默认，不限制）时召回内容不截断，已在历史摘要中原样发送的楼层不再按摘要召回；填写预算后召回占其中 15%（含固定说明文字）：原文放不下时改发这一段的摘要，摘要也放不下时继续尝试后面的候选。只有实际发送的内容才占条数。
         </p>
 
-        <p class="bbs-field-hint">生成前先用「Query 重写」模型将当前剧情改写为若干条检索语句，分别检索。<strong>此步骤为必需：未配置 Query 重写模型或重写失败时，本轮不召回。</strong>召回在正文生成前进行，等待期间可以点酒馆的停止键取消；Query 重写超时后不再重试（服务商出错或限流时按「失败重试次数」重试）。整次召回超过三个端点「超时 ×（重试次数 + 1）」之和仍未完成时放弃本轮召回。</p>
+        <p class="bbs-field-hint">生成前先用「Query 重写」模型按需写检索语句（最多 5 条），分别检索。明确追问侧重所问事实和更正，开放续写可以分开查多件事。<strong>此步骤为必需：未配置 Query 重写模型或重写失败时，本轮不召回。</strong>召回在正文生成前进行，等待期间可以点酒馆的停止键取消；Query 重写超时后不再重试（服务商出错或限流时按「失败重试次数」重试）。整次召回超过三个端点「超时 ×（重试次数 + 1）」之和仍未完成时放弃本轮召回。</p>
 
         <SettingRow kind="num" label="召回注入深度" hint="召回内容在聊天中的插入位置。0 表示紧邻最新一条用户消息，数字越大位置越靠前。">
           <input
@@ -227,7 +227,7 @@ async function doClearIndex() {
           />
         </SettingRow>
 
-        <SettingRow kind="num" label="最终召回条数" hint="召回总数上限（原文和摘要合计）；原文不足时用摘要补充，未达上限也可。">
+        <SettingRow kind="num" label="最终召回条数" hint="原文和摘要合计。填 0 会跳过生成前的查询、向量化和重排，释放召回预算，后台建索引仍可运行。">
           <input
             v-model.number="apiSettings.vector.recall.finalRecallCount"
             class="bbs-input bbs-num"
@@ -238,7 +238,7 @@ async function doClearIndex() {
           />
         </SettingRow>
 
-        <SettingRow kind="num" label="开始召回的 AI 楼数" hint="AI 回复少于该数量时不召回（0 表示不限制）。剧情初期旧记忆较少，跳过可节省额度和时间。所有楼层仍在全文发送范围内时也会自动跳过；「带数据创建新对话」带来的旧档不受此限制，始终召回。">
+        <SettingRow kind="num" label="开始召回的 AI 楼数" hint="AI 回复少于该数量时不召回（0 表示不限制）。剧情初期旧记忆较少，跳过可节省额度和时间。所有楼层仍在全文发送范围内时也会自动跳过；「带数据创建新对话」带来的旧档不受起召楼数限制，最终召回条数填 0 时同样跳过。">
           <input
             v-model.number="apiSettings.vector.recall.minAiFloors"
             class="bbs-input bbs-num"

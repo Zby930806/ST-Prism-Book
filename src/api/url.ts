@@ -33,8 +33,13 @@ export function sameOrigin(a: string, b: string): boolean {
   return urlOrigin(a) === urlOrigin(b);
 }
 
+/** 仅用于备份和界面展示。去掉主机前的登录信息，保留原来的路径和写法。 */
+export function withoutUrlCredentials(url: string): string {
+  return url.replace(/^(\s*(?:[a-z][a-z\d+.-]*:\/\/|\/\/)?)[^/?#]*@/i, '$1');
+}
+
 /** 给用户看的地址：规整后去掉查询参数和锚点（其中可能带令牌）；空地址写「（空）」。 */
 export function displayUrl(url: string): string {
-  const u = normalizeApiUrl(url).replace(/[?#].*$/, '');
+  const u = withoutUrlCredentials(normalizeApiUrl(url)).replace(/[?#].*$/, '');
   return u || '（空）';
 }

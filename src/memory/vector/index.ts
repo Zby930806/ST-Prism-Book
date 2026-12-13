@@ -23,7 +23,7 @@ import { cleanBody } from '../timeTag';
 import type { LeafExtra } from '../types';
 import { EMBED_BATCH, embedTexts, encodeFloat32Base64 } from './embed';
 import { currentChatId, currentVectorDb } from './scope';
-import { invalidateRecallCache } from './cache';
+import { invalidateRecallCache, invalidateRecallCacheIfMissing } from './cache';
 import { forgetIndexModel, noteIndexModel } from './indexModel';
 
 /** 轻量稳定 hash(FNV-1a,16 进制);叶子摘要文本变了 hash 即变,触发重 embed。 */
@@ -134,13 +134,14 @@ function seedLeafIds(): Set<string> {
 }
 
 /** 扫当前 chat 收集所有有效叶子的索引素材(种子叶子除外)。关键词召回也用它,和向量库收录的范围一致。 */
-export function collectLeaves(chat: STMessage[]): LeafForIndex[] {
+export function collectLeaves(chat: STMessage[], only?: ReadonlySet<string>): LeafForIndex[] {
   const seeds = seedLeafIds();
   const out: LeafForIndex[] = [];
   for (let i = 0; i < chat.length; i++) {
     if (chat[i]?.extra?.bbs_omit) continue;
     if (!leafValid(chat[i])) continue;
     const leaf = getLeaf(chat[i]) as LeafExtra;
+    if (only && !only.has(leaf.id)) continue;
     if (leaf.seed || seeds.has(leaf.id)) continue; // 种子叶子:承载整段总结,不进向量库(见 LeafExtra.seed)
     const document = (leaf.text ?? '').trim();
     if (!document) continue; // 空摘要不索引
@@ -282,7 +283,10 @@ export async function syncVectorIndex(signal?: AbortSignal): Promise<VectorSyncR
       do {
         passRevision = mutationRevision;
         if (currentVectorDb() !== database || currentChatId() !== chatId) break;
-        const leaves = collectLeaves(getContext()?.chat ?? []);
+        // 酒馆重载当前聊天时先把聊天清空、读回来再填(聊天 id 不变):这时对账会把这个聊天的向量全删掉。聊天里没有消息时不对账。
+        const chatNow = getContext()?.chat ?? [];
+        if (!chatNow.length) break;
+        const leaves = collectLeaves(chatNow);
         const present = leaves.map(l => ({
           leafId: l.leafId,
           docHash: l.docHash,
@@ -291,9 +295,9 @@ export async function syncVectorIndex(signal?: AbortSignal): Promise<VectorSyncR
 
         // 摘要变化走 embed+upsert；仅全文/时间变化走轻量 payload 更新。
         const { deleted = 0, missing, stalePayload = [] } = await vecReconcile(database, scope, present);
-        // 后端对账删掉了陈旧条目（如用户经 ST 原生删楼、叶子随之消失）→ 召回依赖的内容已变，
-        // 立即失效缓存，避免后续复用含已删记忆的旧注入。
-        if (deleted > 0) invalidateRecallCache();
+        // 后端对账删掉了陈旧条目（如用户经 ST 原生删楼、叶子随之消失）→ 记着的召回结果如果用到了被删的记忆就失效，
+        // 避免后续复用含已删记忆的旧注入；没用到的留着（重新生成、翻页时被换掉那条回复的摘要就是这样删掉的）。
+        if (deleted > 0) invalidateRecallCacheIfMissing(chatId, present.map(p => p.leafId));
         const model = embeddingModelName();
         // 已有向量但还没有模型记录的老索引:视为当前模型(见 indexModel.ts)
         if (present.length > missing.length) noteIndexModel(database, scope, model);
@@ -524,9 +528,10 @@ export async function rebuildVectorIndex(): Promise<{ deleted: number; result: V
 /** 防抖触发索引同步:叶子生成/编辑/删除后调用,合并连续变动为一次。
  * 注意:这里**不再**顺带失效召回缓存——重生成/翻页时 ST 会先发 MESSAGE_DELETED/MESSAGE_SWIPED
  * 再跑拦截器,若在此失效,缓存永远赶在拦截器查询之前被清空,重生成/翻页永远重新召回。
- * 召回缓存的失效只发生在「叶子内容真正变化」的落点(见 applyLeafForFloor / apply.ts 编辑删除 /
- * 对账删除),见 recall.ts 的 buildRecallCacheKey 注释:key 已排除正在重写的末 AI 楼,
- * 重生成/翻页本就该命中缓存。 */
+ * 召回缓存的失效只发生在「召回读到的内容真正变化」的落点:改写摘要或给保留窗口外补写摘要(applyLeafForFloor)、
+ * apply.ts 的编辑和删除、标番外(setFloorOmit)、对账时全文或时间变了(本文件的 updatePayload 之后),
+ * 以及对账删掉的向量正好是记着的结果用到的候选(cache.ts 的 invalidateRecallCacheIfMissing)。
+ * 见 recall.ts 的 buildRecallCacheKey 注释:key 已排除正在重写的末 AI 楼,重生成/翻页本就该命中缓存。 */
 export function scheduleVectorIndex(): void {
   mutationRevision++;
   if (timer) clearTimeout(timer);

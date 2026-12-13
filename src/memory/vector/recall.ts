@@ -28,14 +28,14 @@ import { MEMORY_BRIEFING_NOTE } from '../prompts';
 import { selectInjectionNodes } from '../inject';
 import { embedTexts, encodeFloat32Base64, rerankDocuments } from './embed';
 import { rewriteQuery } from './rewrite';
-import { collectLeaves, ensureRecallIndex } from './index';
+import { collectLeaves, ensureRecallIndex, type LeafForIndex } from './index';
 import { fuseRecallRoutes, keywordHits, presentOrderKey, recallEntities, type FusedCandidate, type KeywordHit } from './routes';
 import { currentBundleHashes, currentChatId, currentChatScope, currentVectorDb, recallScopes } from './scope';
 import { isAiFloor, resolveKeepStart } from '../engine';
-import { cleanBody, compactTimeLabel, latestStoryTime, splitTimeLabel } from '../timeTag';
+import { cleanBody, compactTimeLabel, latestStoryTime, splitTimeLabel, withoutRegeneratingTail } from '../timeTag';
 import { relativeTimeLabel } from '../timeRel';
-import { normalizeRecallInjectionDepth } from './depth';
-import { RECALL_CACHE_STORAGE_KEY } from './cache';
+import { dropRecallInjection, writeRecallSlot } from './slot';
+import { RECALL_CACHE_STORAGE_KEY, recallCacheRevision } from './cache';
 import { indexModelIssue } from './indexModel';
 import { endpointBudgetMs, normalizeRecallParams, recallDeadlineMs } from './params';
 import {
@@ -62,10 +62,7 @@ import {
   type RecallDropReason,
 } from './debug';
 
-// 注入槽位:贴近历史摘要层(顶部附近),与 inject.ts 的历史摘要同一区域但独立 key。
-const RECALL_INJECT_KEY = 'baibai_book_vector_recall';
-const IN_CHAT = 1;
-const ROLE_SYSTEM = 0;
+export { dropRecallInjection };
 
 /**
  * 召回块专用的短结束语。完整的结束说明(位置、伤情、计划等)放在离回复最近的状态块;
@@ -77,11 +74,6 @@ export const RECALL_BRIEFING_END =
 
 /** 没有重排时,只由关键词命中的段落最多收几条(没有相关度打分,只凭名字出现过)。 */
 const KEYWORD_ONLY_LIMIT_UNRERANKED = 2;
-
-/** 当前召回注入深度;运行时再归一化,兼容用户正在编辑输入框时产生的临时非法值。 */
-function recallInjectionDepth(): number {
-  return normalizeRecallInjectionDepth(apiSettings.vector.recall.injectionDepth);
-}
 
 /**
  * 命中来源标记:
@@ -96,37 +88,58 @@ function sourceLabel(hit: VecHit, selfScope: string | null): string {
   return '旧档';
 }
 
-/** 当前保留窗口内、已发全文的叶子 id(召回要排除它们,避免与全文重复)。 */
-function windowLeafIds(chat: STMessage[]): string[] {
-  const keepStart = resolveKeepStart(chat);
+/**
+ * 当前保留窗口内、已发全文的叶子 id(召回要排除它们,避免与全文重复)。
+ * sent 是这次召回开始时取好的聊天(见 RecallRun.sent):翻页重新生成时不含被换掉的那条回复,
+ * 窗口因此与生成前实际隐藏的楼层一致(见 engine.ts 的 applyWindowHiddenState)。
+ */
+function windowLeafIds(sent: STMessage[]): string[] {
+  const keepStart = resolveKeepStart(sent);
   const ids: string[] = [];
-  for (let i = keepStart; i < chat.length; i++) {
-    if (chat[i]?.extra?.bbs_omit) continue;
-    if (leafValid(chat[i])) ids.push(getLeaf(chat[i])!.id);
+  for (let i = keepStart; i < sent.length; i++) {
+    if (sent[i]?.extra?.bbs_omit) continue;
+    if (leafValid(sent[i])) ids.push(getLeaf(sent[i])!.id);
   }
   return ids;
 }
 
-/**
- * 当前聊天里每条有效叶子所在的楼层号。索引里的楼层号只在写入向量时记下,
- * 用酒馆原生功能删掉更早的楼层后会过期,召回时按 leafId 重新定位。
- */
-function leafFloorMap(chat: STMessage[]): Map<string, number> {
-  const map = new Map<string, number>();
-  for (let i = 0; i < chat.length; i++) {
-    if (chat[i]?.extra?.bbs_omit) continue;
-    if (!leafValid(chat[i])) continue;
-    const id = getLeaf(chat[i])?.id;
-    if (id) map.set(id, i);
-  }
-  return map;
+// 本聊天以当前有效页为准。旧档没有对应本地楼层，只校验它确实属于本次继承范围。
+function liveLeaves(chat: STMessage[], ids?: Set<string>): Map<string, LeafForIndex> {
+  if (ids?.size === 0) return new Map();
+  return new Map(collectLeaves(chat, ids).map(l => [l.leafId, l]));
 }
 
-/** 本聊天命中的楼层号换成当前位置;找不到(索引还没对账)时保留原值。 */
-function relocateHit<T extends VecHit>(hit: T, selfScope: string | null, floors: Map<string, number>): T {
-  if (!selfScope || hit.scope !== selfScope) return hit;
-  const floor = floors.get(hit.leafId);
-  return floor === undefined || floor === hit.msgIndex ? hit : { ...hit, msgIndex: floor };
+function currentHits<T extends VecHit>(hits: T[], self: string | null, scopes: string[],
+  live: Map<string, LeafForIndex>, exclude: Set<string>, afterRanking = false): T[] {
+  const valid: T[] = [];
+  for (const h of hits) {
+    if (!scopes.includes(h.scope) || exclude.has(h.leafId)) continue;
+    if (h.scope !== self) { valid.push(h); continue; }
+    const l = live.get(h.leafId);
+    // 摘要改过时，旧相似度不再适用。只有正文或时间变化时，重排前换用当前内容。
+    if (!l || h.document !== l.document) continue;
+    if (afterRanking && (h.mesFull !== l.mesFull || h.storyTime !== l.storyTime)) continue;
+    valid.push({ ...h, msgIndex: l.msgIndex, mesFull: l.mesFull, storyTime: l.storyTime });
+  }
+  return valid;
+}
+
+/** 缓存只记候选的内容指纹和楼层，不额外保存原文。 */
+function leafVersions(ids: string[], live: Map<string, LeafForIndex>): string | null {
+  const versions: [number, string, string][] = [];
+  for (const id of ids) {
+    const l = live.get(id);
+    if (!l) return null;
+    versions.push([l.msgIndex, l.docHash, l.payloadHash]);
+  }
+  return JSON.stringify(versions);
+}
+
+function cacheStillCurrent(cache: Pick<RecallCache, 'leafIds' | 'versions'>, sent: STMessage[]): boolean {
+  const ids = cache.leafIds;
+  if (!Array.isArray(ids) || typeof cache.versions !== 'string') return false;
+  const excluded = new Set(windowLeafIds(sent));
+  return !ids.some(id => excluded.has(id)) && cache.versions === leafVersions(ids, liveLeaves(sent, new Set(ids)));
 }
 
 /**
@@ -151,13 +164,14 @@ function aiFloorCount(chat: STMessage[]): number {
  *  - resolveKeepStart===0:没有任何 AI 楼被推出滑动窗口,全在窗口内全文发送,
  *    召回的旧楼都会被 windowLeafIds 排除掉,纯属浪费(重写+embed+search+rerank 的额度与延迟)→ 跳过。
  *  - AI 楼数 < minAiFloors(用户设的起召门槛):早期剧情旧记忆少,用户嫌没必要 → 跳过。
- * 任一跳过条件命中即返回 false;否则 true。
+ * 任一跳过条件命中即返回 false;否则 true。sent 不含正在翻页重新生成的末尾回复(见 RecallRun.sent),
+ * 与发消息、点「重新生成」时数到的楼数相同。
  */
-function recallWorthRunning(chat: STMessage[], cfg: typeof apiSettings.vector.recall): boolean {
+function recallWorthRunning(sent: STMessage[], cfg: typeof apiSettings.vector.recall): boolean {
   if (currentBundleHashes().length > 0) return true; // 旧档无条件召回
-  if (resolveKeepStart(chat) === 0) return false; // 全在窗口内,无窗口外旧楼可召
+  if (resolveKeepStart(sent) === 0) return false; // 全在窗口内,无窗口外旧楼可召
   const min = cfg.minAiFloors;
-  if (min > 0 && aiFloorCount(chat) < min) return false; // 未达用户起召门槛
+  if (min > 0 && aiFloorCount(sent) < min) return false; // 未达用户起召门槛
   return true;
 }
 
@@ -175,16 +189,24 @@ function fnv1a(text: string): string {
  * 召回结果缓存:重新生成 / 翻页(swipe)时召回输入一字不变,直接复用上次结果,
  * 省掉重写+embed+search+rerank 的额度与时间。只存「最近一次」一条,key 不匹配即覆盖。
  *
- * key = chatId | 最新user楼层号 | hash(最新user文本) | hash(上一条AI文本) | 召回参数指纹
+ * key = chatId | 最新user楼层号 | hash(最新user文本) | hash(上一条AI正文)[+hash(之后已定稿的消息)] | 召回参数指纹 | hash(故事里的「现在」)
  *  - 带 user 文本 hash:编辑最新输入后重生成,楼层号没变但内容变了,靠它失效(否则错误复用)。
- *  - 带 AI 文本 hash:编辑上一条 AI 楼后重生成,靠它失效。
- *  - 带召回参数指纹:rerank/embedding 阈值、条数等任一改动则失效;只改别的设置(渠道/开关)不失效。
+ *  - 带 AI 正文 hash:编辑上一条 AI 楼后重生成,靠它失效。
+ *  - 带召回参数指纹:rerank/embedding 阈值、条数等任一改动则失效;切换向量连接、模型、角色库或继承旧档也重新计算。
  *  - 带 chatId:换聊天后楼层号/哈希偶然相同也不跨聊天误命中。
+ *  - 带故事里的「现在」:召回块里各段的相对时间按它算(见 buildRecallText 的 now)。
+ *
+ * leafIds 和版本记录用于复用前校验，对账删掉向量时用它们判断这份结果要不要作废(见 cache.ts 的 invalidateRecallCacheIfMissing)。
  */
 interface RecallCache {
   key: string;
   text: string;
   debug: RecallDebug;
+  /** 这份结果属于哪个聊天 */
+  chatId?: string;
+  /** 这次召回的候选里属于本聊天的摘要 id */
+  leafIds?: string[];
+  versions?: string;
 }
 
 // 暂存到 localStorage:切后台被浏览器丢弃、刷新、开新标签页后召回缓存仍在,免得白白重召回。
@@ -213,7 +235,13 @@ function saveRecallCache(cache: RecallCache): void {
  * 注入深度只改变同一文本的位置,不改变检索结果,故不计入并可直接复用缓存。
  */
 function recallParamFingerprint(cfg: typeof apiSettings.vector.recall): string {
-  return [
+  const v = apiSettings.vector;
+  // 连接地址仅取指纹，密钥不参与缓存。
+  const connections = [v.embedding, v.rerank, v.queryRewrite].map(ep =>
+    [fnv1a(ep?.url?.trim() || v.embedding?.url?.trim() || ''), ep?.model?.trim() ?? '']);
+  return JSON.stringify([
+    currentVectorDb(), recallScopes(), connections, v.queryRewriteContextChars,
+    v.queryRewriteMaxTokens, v.queryRewriteRoute, v.queryRewriteJailbreak, apiSettings.customStripTags,
     cfg.rerankCandidates,
     cfg.embeddingThreshold,
     cfg.rerankThreshold,
@@ -223,53 +251,88 @@ function recallParamFingerprint(cfg: typeof apiSettings.vector.recall): string {
     cfg.keywordRoute === true,
     cfg.presentBoost === true,
     cfg.stickyTurns ?? 0,
+    // 「保留最近 AI 消息数」决定哪些楼仍发全文、不参与召回
+    apiSettings.keepRecent,
     // 拼注入文本或分档的规则变了就换标记,让旧缓存失效
-    // (v3:原文放不下改发摘要;v4:超出全文数的高分段落改发摘要、未重排不发原文、跳过历史块里的摘要、召回块短结束语)
-    "prompt-v4",
-  ].join(',');
+    // (v3:原文放不下改发摘要;v4:超出全文数的高分段落改发摘要、未重排不发原文、跳过历史块里的摘要、召回块短结束语;
+    //  v5:翻页重新生成时不读被换掉的那一页,旧版本在翻页时算出的结果不沿用)
+    'prompt-v6', // 复用前校验来源、模型和候选版本；重写允许按需输出。
+  ]);
 }
 
 /**
  * 构造当前轮的缓存 key。取「最新 user 楼层」需从后往前扫第一条 is_user——
  * 重生成时末尾可能是待替换的 AI 楼/系统楼,直接取 chat[length-1] 会取错。
- * 上一条 AI 文本 = 该 user 楼**之前**第一条非 user 楼(没有则空)。
+ * 上一条 AI 正文 = 该 user 楼**之前**第一条非 user 楼(没有则空)。
  * ⚠️ 不能取 user 之后那条:swipe 时那正是被重生成、内容每次都变的当前 AI 楼,
  *    取了它缓存永不命中、白做。取 user 之前的稳定 AI 楼才对。
+ * 正文取清洗后的(cleanBody):摘要写下时插件会往这条回复末尾加物品/变量旁注,原样的 mes 因此变了、正文没变,
+ * 按原样比的话,记了物品或变量的那一轮重新生成时认不出上一次的结果。
+ * user 楼之后已经定稿的回复(不发用户消息、接着生成下一条回复时的上一条回复)也是这次召回读到的内容,一并计入;
+ * 番外楼、隐藏的楼层和系统消息不计(酒馆函数调用的调用记录也是系统消息:同一轮里每多一次调用就重新召回一遍,没有必要)。
+ * sent 不含正在翻页重新生成的末尾回复(见 RecallRun.sent),发消息、重新生成、翻页三种情况 key 相同。
  * 缺 chatId 或无 user 楼 → 返回 null,本轮不走缓存(照常实算)。
  */
-function buildRecallCacheKey(chat: STMessage[], cfg: typeof apiSettings.vector.recall): string | null {
+function buildRecallCacheKey(sent: STMessage[], cfg: typeof apiSettings.vector.recall): string | null {
   const chatId = currentChatId();
   if (!chatId) return null;
 
   let userIdx = -1;
-  for (let i = chat.length - 1; i >= 0; i--) {
-    if (chat[i]?.is_user) {
+  for (let i = sent.length - 1; i >= 0; i--) {
+    if (sent[i]?.is_user) {
       userIdx = i;
       break;
     }
   }
   if (userIdx < 0) return null;
 
-  const userText = chat[userIdx]?.mes ?? '';
+  const userText = sent[userIdx]?.mes ?? '';
   let aiText = '';
   for (let i = userIdx - 1; i >= 0; i--) {
-    if (isAiFloor(chat[i])) {
-      aiText = chat[i]?.mes ?? '';
+    if (isAiFloor(sent[i])) {
+      aiText = cleanBody(sent[i]?.mes ?? '');
       break;
     }
   }
+  const later: string[] = [];
+  for (let i = userIdx + 1; i < sent.length; i++) {
+    const m = sent[i];
+    if (!m || m.extra?.bbs_omit || m.is_system) continue;
+    const text = cleanBody(m.mes ?? '');
+    if (text) later.push(text);
+  }
+  const laterHash = later.length ? `+${fnv1a(later.join('\u0001'))}` : '';
+  // 召回块里各段的相对时间(「N 天前」)按故事里的「现在」算。上一条回复的正文没有时间标签时,「现在」取它摘要里的时间,
+  // 这条摘要写下后就变了(见 latestStoryTime);变了就不沿用,免得召回块与实时算的历史摘要块对不上。
+  const now = fnv1a(latestStoryTime(sent));
 
-  return `${chatId}|${userIdx}|${fnv1a(userText)}|${fnv1a(aiText)}|${recallParamFingerprint(cfg)}`;
+  return `${chatId}|${userIdx}|${fnv1a(userText)}|${fnv1a(aiText)}${laterHash}|${recallParamFingerprint(cfg)}|${now}`;
+}
+
+/** 这次召回的候选(向量、关键词、上一轮保留三路)里属于本聊天的摘要 id;随结果一起记下。 */
+function ownCandidateIds(selfScope: string | null, vector: VecHit[], keyword: KeywordHit[], pool: VecHit[]): string[] {
+  if (!selfScope) return [];
+  const ids = new Set<string>();
+  for (const h of vector) if (h.scope === selfScope) ids.add(h.leafId);
+  for (const k of keyword) ids.add(k.leaf.leafId);
+  for (const h of pool) if (h.scope === selfScope) ids.add(h.leafId);
+  return [...ids];
 }
 
 interface RecallRun {
   generation: number;
   chat: STMessage[];
+  /**
+   * 这次召回读的聊天:开始时取一次,整次都用它。翻页重新生成时不含被换掉的那条回复(见 withoutRegeneratingTail)。
+   * 「正在翻页」的标记可能在召回途中被别的生成的结束事件清掉;key、检索语句、排除的楼层都按同一份聊天算,不会前后不一。
+   */
+  sent: STMessage[];
   metadata: NonNullable<ReturnType<typeof getContext>>['chatMetadata'];
   chatId: string | undefined;
   database: string;
   scopes: string[];
   cacheKey: string | null;
+  params: string;
   controller: AbortController;
   externalSignal?: AbortSignal;
   promise?: Promise<void>;
@@ -282,6 +345,15 @@ interface RecallRun {
 let recallGeneration = 0;
 let activeRecall: RecallRun | null = null;
 
+/** 只在本页内保留上次重排失败前已算好的查询，不存候选原文，不复用降级后的注入文本。 */
+let retryQuery: {
+  key: string;
+  revision: number;
+  query: Awaited<ReturnType<typeof resolveQueryVectors>>;
+  leafIds: string[];
+  versions: string;
+} | null = null;
+
 /** 不比较 getContext() 包装对象:宿主可能每次返回新包装,但 chat/meta 必须仍属本聊天。 */
 function ownsRecallContext(run: RecallRun): boolean {
   const ctx = getContext();
@@ -292,9 +364,8 @@ function ownsRecallContext(run: RecallRun): boolean {
 
 function recallRunAllowed(run: RecallRun): boolean {
   return ownsRecallContext(run) && !run.controller.signal.aborted
-    && !memoryWriteIssue() && recallActiveHere()
-    && currentVectorDb() === run.database
-    && JSON.stringify(recallScopes()) === JSON.stringify(run.scopes);
+    && !memoryWriteIssue() && engineActiveHere() && apiSettings.vector.enabled
+    && recallParamFingerprint(normalizeRecallParams(apiSettings.vector.recall)) === run.params;
 }
 
 function assertRecallCurrent(run: RecallRun): void {
@@ -328,11 +399,6 @@ async function awaitRecall<T>(run: RecallRun, task: () => Promise<T>): Promise<T
   } finally {
     signal.removeEventListener('abort', onAbort);
   }
-}
-
-/** 内部清槽不取消别的任务;调用者必须先验证 owner。公开清槽则使整条旧管线失效。 */
-function clearRecallSlot(): void {
-  getContext()?.setExtensionPrompt?.(RECALL_INJECT_KEY, '', IN_CHAT, recallInjectionDepth(), false, ROLE_SYSTEM, null);
 }
 
 /** 召回是否在当前聊天生效。 */
@@ -383,8 +449,9 @@ export function recallStopSignal(): { signal: AbortSignal; dispose: () => void }
 /** 清空召回注入槽(降级/未命中/切聊天时)。 */
 export function clearRecallInjection(): void {
   cancelActiveRecall();
-  clearRecallSlot();
+  writeRecallSlot('');
   sticky = null;
+  retryQuery = null;
 }
 
 /* ============ 召回保留(上一轮注入的段落在之后几轮有空位时保留) ============ */
@@ -432,9 +499,9 @@ function keywordQueryText(chat: STMessage[], intent: string, queries: string[]):
 }
 
 /** 名册、物品、地点名字在本聊天(全文窗口外)摘要里的精确匹配。 */
-function findKeywordHits(chat: STMessage[], exclude: Set<string>, queryText: string, limit: number): KeywordHit[] {
+function findKeywordHits(live: Map<string, LeafForIndex>, exclude: Set<string>, queryText: string, limit: number): KeywordHit[] {
   const ctx = getContext();
-  const leaves = collectLeaves(chat).filter(l => !exclude.has(l.leafId));
+  const leaves = [...live.values()].filter(l => !exclude.has(l.leafId));
   const entities = recallEntities(memory, [ctx?.name1 ?? '', ctx?.name2 ?? '']);
   return keywordHits(leaves, entities, queryText, limit);
 }
@@ -463,14 +530,19 @@ export async function runVectorRecall(signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return;
   const database = currentVectorDb();
   const ctx = getContext();
-  if (!database || !ctx || typeof ctx.setExtensionPrompt !== 'function' || !ctx.chat.length) {
+  const chat = ctx?.chat;
+  const sent = chat && withoutRegeneratingTail(chat);
+  if (!database || !ctx || typeof ctx.setExtensionPrompt !== 'function' || !chat || !sent?.length) {
+    // 空聊天或只有正在翻页的一条，避免重复写空槽，也不沿用历史内容。
     cancelActiveRecall();
+    dropRecallInjection();
+    sticky = null;
+    retryQuery = null;
     return;
   }
-  const chat = ctx.chat;
   // 输入框可能暂时为空或越界:召回参数先按设置页失焦回填的同一套规则收敛
   const cfg = normalizeRecallParams(apiSettings.vector.recall);
-  const cacheKey = buildRecallCacheKey(chat, cfg);
+  const cacheKey = buildRecallCacheKey(sent, cfg);
   // 同上下文、同输入的重入仍阻塞等待同一次召回,既不重复计费也不提前放行正文。
   if (activeRecall && recallRunAllowed(activeRecall) && cacheKey !== null
     && activeRecall.cacheKey === cacheKey && activeRecall.externalSignal === signal) {
@@ -478,8 +550,8 @@ export async function runVectorRecall(signal?: AbortSignal): Promise<void> {
   }
   cancelActiveRecall();
   const run: RecallRun = {
-    generation: recallGeneration, chat, metadata: ctx.chatMetadata,
-    chatId: ctx.getCurrentChatId?.(), database, scopes: recallScopes(), cacheKey,
+    generation: recallGeneration, chat, sent, metadata: ctx.chatMetadata,
+    chatId: ctx.getCurrentChatId?.(), database, scopes: recallScopes(), cacheKey, params: recallParamFingerprint(cfg),
     controller: new AbortController(), externalSignal: signal,
     deadlineMs: recallDeadlineMs(apiSettings.vector),
   };
@@ -512,11 +584,11 @@ function currentEmbeddingModel(): string {
 }
 
 async function executeRecall(run: RecallRun, cfg: typeof apiSettings.vector.recall): Promise<void> {
-  const { chat, database, scopes, cacheKey } = run;
+  const { sent, database, scopes, cacheKey } = run;
   const signal = run.controller.signal;
   const inject = (text: string) => {
     assertRecallCurrent(run);
-    getContext()!.setExtensionPrompt!(RECALL_INJECT_KEY, text, IN_CHAT, recallInjectionDepth(), false, ROLE_SYSTEM, null);
+    writeRecallSlot(text);
     // 宿主回调也可能触发切换/清槽,后续 debug/cache 同样不得写入。
     assertRecallCurrent(run);
   };
@@ -524,7 +596,16 @@ async function executeRecall(run: RecallRun, cfg: typeof apiSettings.vector.reca
   let started = 0;
   try {
     assertRecallCurrent(run);
-    if (!recallWorthRunning(chat, cfg)) {
+    const retry = retryQuery;
+    retryQuery = null;
+    if (cfg.finalRecallCount === 0) {
+      sticky = null;
+      resetRecallDebug();
+      setRecallStatus('未召回:最终召回条数为 0');
+      inject('');
+      return;
+    }
+    if (!recallWorthRunning(sent, cfg)) {
       // 先清掉上一次的各阶段结果,免得面板和快捷回复按钮把旧的召回内容当成这一次的
       resetRecallDebug();
       setRecallStatus('未召回:楼层未达起召门槛或全在窗口内');
@@ -532,7 +613,7 @@ async function executeRecall(run: RecallRun, cfg: typeof apiSettings.vector.reca
       return;
     }
     const cached = cacheKey ? loadRecallCache() : null;
-    if (cacheKey && cached && cached.key === cacheKey && estimateTokens(cached.text) <= slotBudget('recall')) {
+    if (cacheKey && cached && cached.key === cacheKey && cacheStillCurrent(cached, sent) && estimateTokens(cached.text) <= slotBudget('recall')) {
       inject(cached.text);
       restoreRecallDebug(cached.debug);
       setRecallStatus(`${cached.debug.status}(复用缓存)`);
@@ -553,11 +634,16 @@ async function executeRecall(run: RecallRun, cfg: typeof apiSettings.vector.reca
     });
     // 重写先失败时本次召回直接结束,补建照常在后台继续;这里只防止留下未处理的拒绝
     indexTask.catch(() => {});
-    const { queryVectors, rerankQuery, intent, queries, queryDim } = await resolveQueryVectors(run);
+    // 重排刚失败后原样重抽，重用已成功的两个模型步骤。索引和候选仍按当前聊天重新核对。
+    const reusable = retry && retry.revision === recallCacheRevision && retry.key === cacheKey && cacheStillCurrent(retry, sent);
+    const query = reusable ? retry.query : await resolveQueryVectors(run);
+    const { queryVectors, rerankQuery, intent, queries, queryDim } = query;
+    if (reusable) setRecallRewrite(intent, queries);
     const index = await indexTask;
     assertRecallCurrent(run);
     setRecallIndexPending(0);
     const indexNotes: string[] = [];
+    if (reusable) indexNotes.push('上次重排未完成，已复用相同输入的检索词和查询向量，重新检索并重排。');
     if (index?.timedOut) {
       indexNotes.push(`向量索引还在补建（剩余 ${index.pending ?? 0} 条），本次先用已建好的部分召回，补建在后台继续。`);
     } else if (index?.error) {
@@ -571,7 +657,7 @@ async function executeRecall(run: RecallRun, cfg: typeof apiSettings.vector.reca
       return;
     }
 
-    const excludeIds = windowLeafIds(chat);
+    const excludeIds = windowLeafIds(sent);
     const exclude = new Set(excludeIds);
     const selfScope = currentChatScope();
     // 换了 Embedding 模型后旧向量与查询不可比(见 indexModel.ts),写进召回调试
@@ -587,20 +673,27 @@ async function executeRecall(run: RecallRun, cfg: typeof apiSettings.vector.reca
     }));
     assertRecallCurrent(run);
     setRecallTiming('search', Date.now() - searchStarted);
-    // 本聊天命中的楼层号按当前聊天重新定位(删掉更早的楼层后,索引里记的楼层号会过期)
-    const floors = selfScope ? leafFloorMap(chat) : new Map<string, number>();
-    const results = found.map(h => relocateHit(h, selfScope, floors));
+    // 对账失败、超时或恰好在编辑时，不能把过期条目交给重排。
+    const localIds = new Set(found.filter(h => h.scope === selfScope).map(h => h.leafId));
+    const liveChat = () => sent === run.chat ? sent : run.chat.slice(0, sent.length);
+    const live = liveLeaves(liveChat(), cfg.keywordRoute && selfScope ? undefined : localIds);
+    const results = currentHits(found, selfScope, scopes, live, exclude);
+    const skipped = found.length - results.length;
+    if (skipped) {
+      indexNotes.push(`跳过 ${skipped} 条已变化或不属于当前范围的索引记录。`);
+      setRecallIndexNote(indexNotes.join(''));
+    }
     setRecallEmbedding(results.map(h => ({
       leafId: h.leafId, similarity: h.similarity, queryIndex: h.queryIndex ?? -1,
       source: sourceLabel(h, selfScope), storyTime: compactTimeLabel((h.storyTime || '').trim()),
       preview: previewOf(h.document),
     })));
     // 已在[历史剧情摘要]里原样发送的叶子:关键词一路和保留补位直接跳过,向量一路只允许全文档
-    const inHistory = historyLeafIds(chat);
+    const inHistory = historyLeafIds(sent);
     const skipForBrief = inHistory.size ? new Set([...exclude, ...inHistory]) : exclude;
     // 关键词一路只查本聊天;没有本聊天 scope 时跳过
     const keyword = cfg.keywordRoute === true && selfScope
-      ? findKeywordHits(chat, skipForBrief, keywordQueryText(chat, intent, queries), topK)
+      ? findKeywordHits(live, skipForBrief, keywordQueryText(sent, intent, queries), topK)
       : [];
     setRecallKeyword(keyword.map(k => ({
       leafId: k.leaf.leafId, source: `#${k.leaf.msgIndex}`, score: k.score, matched: k.matched,
@@ -624,11 +717,24 @@ async function executeRecall(run: RecallRun, cfg: typeof apiSettings.vector.reca
       ranked.sort((a, b) => presentOrderKey(b.rerankScore, b.presentHits) - presentOrderKey(a.rerankScore, a.presentHits));
     }
     const stickyTurns = cfg.stickyTurns;
-    const pool: RankedHit[] = stickyTurns > 0
-      ? [...ranked, ...stickyCandidates(run.chatId, skipForBrief, new Set(ranked.map(h => h.leafId)))
-        .map(h => relocateHit(h, selfScope, floors))]
-      : ranked;
-    const result = buildRecallText(pool, cfg, selfScope, latestStoryTime(chat), { inHistory });
+    const owner = JSON.stringify([run.params, run.chatId]);
+    const prior = stickyTurns > 0 ? stickyCandidates(owner, skipForBrief, new Set(ranked.map(h => h.leafId))) : [];
+    // 重排在异步等待中，聊天可能已经被改动。再次核对候选及上一轮保留段落。
+    const ids = ownCandidateIds(selfScope, results, keyword, [...ranked, ...prior]);
+    const currentChat = liveChat();
+    const latest = liveLeaves(currentChat, new Set(ids));
+    const windowNow = new Set(windowLeafIds(currentChat));
+    const pool = currentHits([...ranked, ...prior], selfScope, scopes, latest, windowNow, true);
+    const versions = leafVersions(ids, latest);
+    const stable = versions !== null && ids.every(id => {
+      const before = live.get(id), after = latest.get(id);
+      return !windowNow.has(id) && (!before || (before.docHash === after?.docHash && before.payloadHash === after?.payloadHash));
+    }) && pool.length === ranked.length + prior.length;
+    if (pool.length < ranked.length + prior.length) {
+      indexNotes.push('等待重排时有候选发生了变化，已跳过对应内容。');
+      setRecallIndexNote(indexNotes.join(''));
+    }
+    const result = buildRecallText(pool, cfg, selfScope, latestStoryTime(currentChat), { inHistory: historyLeafIds(currentChat) });
     const { text, tiers, cut } = result;
     assertRecallCurrent(run);
     recordRerankDebug(pool, result, selfScope, inHistory);
@@ -637,9 +743,20 @@ async function executeRecall(run: RecallRun, cfg: typeof apiSettings.vector.reca
     setRecallInjected(text);
     setRecallStatus(text ? '召回完成' : cut.size ? RECALL_DONE_OVER_BUDGET : RECALL_DONE_NONE_PASSED);
     assertRecallCurrent(run);
-    updateSticky(run.chatId, pool, tiers, stickyTurns);
+    updateSticky(owner, pool, tiers, stickyTurns);
     // 索引没补完或补建失败时不缓存:重生成时用补得更全的索引重新召回
-    if (cacheKey && !index?.timedOut && !index?.error) saveRecallCache({ key: cacheKey, text, debug: snapshotRecallDebug() });
+    // 主动留空重排模型时允许复用摘要；已配置但本次失败的降级结果不能锁死下一次重抽。
+    const temporaryFallback = !!issue && !!apiSettings.vector.rerank?.model?.trim();
+    if (cacheKey && stable && !skipped && !index?.timedOut && !index?.error && !modelIssue) {
+      if (temporaryFallback) {
+        retryQuery = { key: cacheKey, revision: recallCacheRevision, query, leafIds: ids, versions };
+        return;
+      }
+      saveRecallCache({
+        key: cacheKey, text, debug: snapshotRecallDebug(),
+        chatId: currentChatId() ?? undefined, leafIds: ids, versions,
+      });
+    }
   } catch (e) {
     // 切聊天/被更新代次取代:失败收尾也不准动共享槽、debug 或缓存。
     if (!ownsRecallContext(run)) { run.controller.abort(); return; }
@@ -656,7 +773,7 @@ async function executeRecall(run: RecallRun, cfg: typeof apiSettings.vector.reca
       setRecallStatus(`失败:${e instanceof Error ? e.message : String(e)}`);
     }
     setRecallIndexPending(0);
-    if (ownsRecallContext(run)) clearRecallSlot();
+    if (ownsRecallContext(run)) writeRecallSlot('');
   }
 }
 
@@ -706,7 +823,7 @@ async function resolveQueryVectors(
   run: RecallRun,
 ): Promise<{ queryVectors: string[]; rerankQuery: string; intent: string; queries: string[]; queryDim: number }> {
   const rewriteStarted = Date.now();
-  const { intent, queries, stats } = await awaitRecall(run, () => rewriteQuery(run.controller.signal));
+  const { intent, queries, stats } = await awaitRecall(run, () => rewriteQuery(run.controller.signal, run.sent));
   assertRecallCurrent(run);
   setRecallTiming('rewrite', Date.now() - rewriteStarted);
   setRecallRewrite(intent, queries);
@@ -784,16 +901,6 @@ async function rerankCandidates<T extends VecHit>(
   }
 }
 
-/** 选中要注入的一段:选定的档,以及原文放不进预算时改发的摘要。 */
-interface RecallPick {
-  hit: RankedHit;
-  tier: 'full' | 'brief';
-  /** 全文档的原文段落(摘要档没有) */
-  full?: string;
-  /** 这一条的摘要段落;摘要为空时为空串 */
-  brief: string;
-}
-
 /** buildRecallText 的结果:注入文本,以及每条候选最后的去向(供调试面板和保留轮数使用)。 */
 export interface RecallTextResult {
   text: string;
@@ -847,7 +954,7 @@ function briefVerdict(
 
 /**
  * 按分档规则拼注入文本:
- *  - 全文档:已重排且 rerankScore ≥ rerankThreshold,取前 fullTextCount,发 mes_full(无则退 document)。
+ *  - 全文档:已重排且 rerankScore ≥ rerankThreshold,发 mes_full 计入 fullTextCount。无原文则按摘要处理，不占全文名额。
  *    没有重排时不发原文(余弦相似度与 rerank 分不是一个尺度,不能拿来比 rerank 阈值)。
  *  - 摘要档:见 briefVerdict;上一轮保留的段落(route=sticky)排在最后,只在有空位时以摘要补入。
  *  - 总数 ≤ finalRecallCount;达标但条数已满的记为「超出最终条数」;按 leaf_id 去重(已在后端跨 scope 合并,这里再兜底)。
@@ -861,93 +968,54 @@ export function buildRecallText(
   opts: RecallTextOptions = {},
 ): RecallTextResult {
   const inHistory = opts.inHistory ?? new Set<string>();
-  const seen = new Set<string>();
-  const picks: RecallPick[] = [];
-  const dropped = new Map<string, RecallDropReason>();
-  let fullUsed = 0;
-  let keywordAdmitted = 0;
-
-  for (const h of ranked) {
-    if (seen.has(h.leafId)) continue;
-    seen.add(h.leafId);
-
-    const doc = (h.document || '').trim();
-    // 摘要档无内嵌时间,补 【(相对) 区间】头
-    const brief = doc ? fmtChunk(h, doc, false, selfScope, now) : '';
-    const reranked = h.reranked !== false;
-    const isFull = h.route !== 'sticky' && reranked && h.rerankScore >= cfg.rerankThreshold && fullUsed < cfg.fullTextCount;
-    if (isFull) {
-      // 全文档优先发 mesFull(原文,过 cleanBody 清洗后已含内嵌起止时间),无则退 document
-      const cleanFull = h.mesFull ? cleanBody(h.mesFull).trim() : '';
-      const body = cleanFull || doc;
-      if (!body) continue;
-      if (picks.length >= cfg.finalRecallCount) {
-        dropped.set(h.leafId, 'limit');
-        continue;
-      }
-      fullUsed++;
-      // mesFull 自带 (起始时间…)/(结束时间…),不再加 【】头避免时间重复;退到 document 时才补头
-      picks.push({ hit: h, tier: 'full', full: fmtChunk(h, body, !!cleanFull, selfScope, now), brief });
-      continue;
-    }
-    const verdict = briefVerdict(h, cfg, reranked, inHistory, keywordAdmitted);
-    if (verdict !== true) {
-      dropped.set(h.leafId, verdict);
-      continue;
-    }
-    if (!brief) continue;
-    if (picks.length >= cfg.finalRecallCount) {
-      dropped.set(h.leafId, 'limit');
-      continue;
-    }
-    // 没有重排时,靠关键词入选(向量相似度不够)的段落计数,最多收 2 条
-    if (!reranked && h.route !== 'sticky' && !(h.similarityKnown !== false && h.similarity >= cfg.embeddingThreshold)) keywordAdmitted++;
-    picks.push({ hit: h, tier: 'brief', brief });
-  }
-  return { ...fitRecallPicks(picks), dropped };
-}
-
-/**
- * 把选中的段落放进召回预算:全文档在前、摘要档在后,各按重排顺序。
- * 全部放得下就原样注入;放不下时逐条放,原文放不下改发这一条的摘要(排在摘要档最前),
- * 摘要也放不下才不注入,并在末尾附预算提示。一段都放不下时不注入,不留只有说明文字的空框。
- */
-function fitRecallPicks(picks: RecallPick[]): Omit<RecallTextResult, 'dropped'> {
-  const result: Omit<RecallTextResult, 'dropped'> = { text: '', tiers: new Map(), cut: new Set(), downgraded: new Set() };
-  if (!picks.length) return result;
   const limit = slotBudget('recall');
-  // 开头用私密简报说明框定,结尾用召回块专用的短结束语,避免主模型把召回回忆当成要复述/输出的模板
   const render = (units: string[], omitted: boolean) =>
     [`${MEMORY_BRIEFING_NOTE}\n[相关回忆]`, ...units, omitted ? BUDGET_NOTICE : '', RECALL_BRIEFING_END].filter(Boolean).join('\n\n');
-  const fits = (units: string[], omitted: boolean) => estimateTokens(render(units, omitted)) <= limit;
-  const ordered = [...picks.filter(p => p.tier === 'full'), ...picks.filter(p => p.tier === 'brief')];
 
-  const preferred = ordered.map(p => (p.tier === 'full' ? p.full! : p.brief));
-  if (fits(preferred, false)) {
-    for (const p of ordered) result.tiers.set(p.hit.leafId, p.tier);
-    result.text = render(preferred, false);
-    return result;
-  }
-  // 逐条放时为预算提示留出位置
-  const full: string[] = [];
-  const fallback: string[] = [];
-  const brief: string[] = [];
-  const kept = () => [...full, ...fallback, ...brief];
-  for (const p of ordered) {
-    const id = p.hit.leafId;
-    if (p.tier === 'full' && fits([...kept(), p.full!], true)) {
-      full.push(p.full!);
-      result.tiers.set(id, 'full');
-    } else if (p.brief && fits([...kept(), p.brief], true)) {
-      (p.tier === 'full' ? fallback : brief).push(p.brief);
-      result.tiers.set(id, 'brief');
-      if (p.tier === 'full') result.downgraded.add(id);
-    } else {
-      result.cut.add(id);
+  // 按原排名试放，放下才扣实际档位的名额。原文降为摘要后，下一条仍可以用全文名额。
+  const result: RecallTextResult = { text: '', tiers: new Map(), cut: new Set(), downgraded: new Set(), dropped: new Map() };
+  const seen = new Set<string>();
+  const full: string[] = [], fallback: string[] = [], brief: string[] = [];
+  const units = () => [...full, ...fallback, ...brief];
+  const fits = (unit: string) => !Number.isFinite(limit) || estimateTokens(render([...units(), unit], false)) <= limit;
+  let keywordAdmitted = 0;
+  for (const h of ranked) {
+    const id = h.leafId;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const doc = (h.document ?? '').trim();
+    const reranked = h.reranked !== false;
+    const fullEligible = h.route !== 'sticky' && reranked && h.rerankScore >= cfg.rerankThreshold && full.length < cfg.fullTextCount;
+    const original = fullEligible && h.mesFull ? cleanBody(h.mesFull).trim() : '';
+    const isFull = !!original;
+    const verdict = briefVerdict(h, cfg, reranked, inHistory, keywordAdmitted);
+    if (!isFull && verdict !== true) { result.dropped.set(id, verdict); continue; }
+    if (result.tiers.size >= cfg.finalRecallCount) { result.dropped.set(id, 'limit'); continue; }
+    if (isFull) {
+      const unit = fmtChunk(h, original, true, selfScope, now);
+      if (fits(unit)) {
+        full.push(unit);
+        result.tiers.set(id, 'full');
+        continue;
+      }
     }
+    if (!doc || verdict !== true) {
+      if (isFull) result.cut.add(id);
+      continue;
+    }
+    const unit = fmtChunk(h, doc, false, selfScope, now);
+    if (!fits(unit)) { result.cut.add(id); continue; }
+    (isFull ? fallback : brief).push(unit);
+    result.tiers.set(id, 'brief');
+    if (isFull) result.downgraded.add(id);
+    if (!reranked && h.route !== 'sticky' && !(h.similarityKnown !== false && h.similarity >= cfg.embeddingThreshold)) keywordAdmitted++;
   }
-  const units = kept();
-  if (units.length) result.text = render(units, result.cut.size > 0);
+  // 说明只用剩余预算。不能为了说明而挤掉高排名片段或已经放下的有效记忆。
+  if (result.tiers.size) {
+    const body = units();
+    const withNotice = result.cut.size ? render(body, true) : '';
+    result.text = withNotice && estimateTokens(withNotice) <= limit ? withNotice : render(body, false);
+  }
   return result;
 }
 

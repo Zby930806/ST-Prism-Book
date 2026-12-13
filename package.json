@@ -1,6 +1,6 @@
 {
   "name": "st-prism-book",
-  "version": "1.4.24",
+  "version": "1.4.25-rc.1",
   "private": true,
   "type": "module",
   "scripts": {

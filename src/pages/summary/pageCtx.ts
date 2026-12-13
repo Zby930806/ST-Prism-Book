@@ -3,8 +3,8 @@
  * index.vue 调用 createSummaryPage() 后 provide，各区块组件用 useSummaryPage() 取用。
  * 摘要卡片（SummaryNode）另用 ctx.ts 的 SUMMARY_CTX。
  */
-import { apiSettings, normalizeBatchFullRecent, normalizeBatchMaxFloors } from '@/api/settings';
-import { batchBackfill, batchState, continueRebuild, discardRebuildRun, engineState, planBatchBackfill, rebuildPlanFloors, rebuildProgress, rebuildRunState, startRebuild } from '@/memory/engine';
+import { apiSettings, engineActiveHere, normalizeBatchFullRecent, normalizeBatchMaxFloors, normalizeSummaryDelay } from '@/api/settings';
+import { batchBackfill, batchState, continueRebuild, discardRebuildRun, engineState, floorHasStoryBody, planBatchBackfill, prevAiFloor, summaryFailedOnPage, rebuildPlanFloors, rebuildProgress, rebuildRunState, startRebuild } from '@/memory/engine';
 import { refreshInjection } from '@/memory/inject';
 import { hasHoraeData } from '@/memory/migrate';
 import { compatibilityState, convertLegacyMemory, derivedMeta, LegacyBackupConflictError, memoryWriteIssue, recomputeDerived, repairBrokenSummaries } from '@/memory/store';
@@ -152,15 +152,32 @@ export function createSummaryPage() {
   /* —— 未摘要楼层：derivedMeta.pendingFloors = AI 楼且无有效叶子，由旧到新；此处倒序展示（新楼在前）。 —— */
   const pendingFloors = computed(() => [...derivedMeta.pendingFloors].sort((a, b) => b - a));
 
+  // 与自动摘要用同一个 AI 楼定位函数。数的是全部有效回复，不能从“没有摘要”的列表倒数。
+  const pendingGroups = computed(() => {
+    void derivedMeta.rev;
+    const chat = getContext()?.chat ?? [];
+    const automatic = apiSettings.autoSummaryEnabled && engineActiveHere();
+    const due = automatic ? prevAiFloor(chat, !apiSettings.summarizeOnReplyEnd, normalizeSummaryDelay(apiSettings.summaryDelayFloors)) : Infinity;
+    const waiting: number[] = [], ready: number[] = [], bodyless: number[] = [];
+    for (const floor of pendingFloors.value) {
+      if (!floorHasStoryBody(floor)) bodyless.push(floor);
+      else if (floor > due && !summaryFailedOnPage(chat[floor])) waiting.push(floor);
+      else ready.push(floor);
+    }
+    return { waiting, ready, bodyless };
+  });
+
   /* —— 批量补摘 ——
    * 先弹确认：待补摘较多时可选「较早楼层合并摘要」（最近 N 层逐层完整摘要，更早的几层合并为一次请求，
    * 只写摘要和时间）或「全部逐层摘要」，弹窗里按当前数字算出请求次数。执行中显示进度 + 可取消（当前一步完成后生效）。
    * 运行状态读 engine 的 batchState 单例（非组件本地 ref）：关掉棱镜宝书窗口再重开，进度条与取消按钮能恢复。 */
   const batchConfirmOpen = ref(false);
-  // 补摘范围：null 为全部待补摘楼层；「未摘要楼层」里点一段时只补这一段（仍按当前待补摘过滤，已补上的不再重复）。
+  // 概览只处理待补摘。也可明确选择包含等待的全部，或点选一段。无正文的楼层不计入请求数。
   const batchScope = ref<number[] | null>(null);
+  const includeWaiting = ref(false);
   const batchFloors = computed(() => {
-    const all = [...derivedMeta.pendingFloors].sort((a, b) => a - b);
+    const { waiting, ready } = pendingGroups.value;
+    const all = (includeWaiting.value || batchScope.value ? [...ready, ...waiting] : [...ready]).sort((a, b) => a - b);
     if (!batchScope.value) return all;
     const scope = new Set(batchScope.value);
     return all.filter(floor => scope.has(floor));
@@ -183,11 +200,12 @@ export function createSummaryPage() {
     if (!plan.liteSteps) return '按当前数字没有可合并的较早楼层，将全部逐层摘要。';
     return `较早的 ${plan.liteFloors} 层合并为 ${plan.liteSteps} 次请求，只记录摘要和时间；其余 ${plan.fullFloors} 层逐层摘要并记录状态。共 ${plan.steps.length} 次摘要请求，另按设置合并为总结。`;
   });
-  /** floors：只补这些楼层（一段）；不传时补全部。按钮直接绑定时第一个参数是点击事件，不当作楼层。 */
+  /** 点击概览不含等待。传入数组时只补所选楼层，传入 all 时含等待。 */
   function openBatchConfirm(floors?: unknown) {
     if (!allowMemoryEdit()) return;
     if (engineState.running || !pendingFloors.value.length) return;
-    batchScope.value = Array.isArray(floors) && floors.length ? floors.filter((f): f is number => Number.isInteger(f)) : null;
+    includeWaiting.value = floors === 'all';
+    batchScope.value = Array.isArray(floors) ? floors.filter((f): f is number => Number.isInteger(f)) : null;
     if (!batchFloors.value.length) { batchScope.value = null; return; }
     batchMode.value = 'lite';
     batchRecentInput.value = apiSettings.batchFullRecent;
@@ -319,13 +337,13 @@ export function createSummaryPage() {
   });
 
   return {
-    editingBlocked, conversionBusy, allowMemoryEdit, hasLeaf, isTouch, pendingFloors,
+    editingBlocked, conversionBusy, allowMemoryEdit, hasLeaf, isTouch, pendingFloors, pendingGroups,
     conversion: {
       convertConfirmOpen, conversionError, openConversionConfirm, confirmConversion,
       backupConflict, replaceBackupConfirmOpen, openReplaceBackupConfirm, confirmReplaceBackup,
       repairConfirmOpen, repairPending, openRepairConfirm, confirmRepair,
     },
-    batch: { batchConfirmOpen, batchScope, batchFloors, batchCanMerge, batchMode, batchRecentInput, batchGroupInput, batchLiteText, batchEta, openBatchConfirm, runBatchBackfill },
+    batch: { batchConfirmOpen, batchScope, includeWaiting, batchFloors, batchCanMerge, batchMode, batchRecentInput, batchGroupInput, batchLiteText, batchEta, openBatchConfirm, runBatchBackfill },
     rebuild: { rebuildOpen, rebuildStep, rebuildFromInput, rebuildHasHorae, rebuildProgressView, rebuildAll, rebuildFloors, openRebuild, chooseRebuildRestart, runRebuild, resumeRebuild, endRebuild },
     /** 只读保护开启、切换聊天时调用：关闭本区块的弹窗与编辑态。 */
     onCloseEditors: (fn: () => void) => register(closeHooks, fn),

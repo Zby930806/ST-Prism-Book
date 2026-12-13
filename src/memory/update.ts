@@ -105,16 +105,21 @@ export const UPDATE_CHECK_INTERVAL_MS = 3 * 60 * 60_000;
 const HOST_UNREACHABLE_KEY = 'bbs.update.hostUnreachable';
 export const HOST_RETRY_INTERVAL_MS = 24 * 60 * 60_000;
 
-/** a 是否比 b 新:按点分段比较数字(1.4.10 比 1.4.9 新),段内数字后的后缀不计,缺段按 0。 */
+/** 原有数字版本按段比较。候选版的序号不算第四段，正式版高于同版本候选版。 */
 export function isNewerVersion(a: string, b: string): boolean {
-  const pa = a.split('.').map(n => Number.parseInt(n, 10) || 0);
-  const pb = b.split('.').map(n => Number.parseInt(n, 10) || 0);
+  const parts = (v: string) => {
+    const rc = /-rc\.(\d+)$/i.exec(v);
+    const base = rc ? v.slice(0, rc.index) : v;
+    return { numbers: base.split('.').map(n => Number.parseInt(n, 10) || 0), rc: rc ? Number(rc[1]) : null };
+  };
+  const { numbers: pa, rc: ra } = parts(a);
+  const { numbers: pb, rc: rb } = parts(b);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const x = pa[i] ?? 0;
     const y = pb[i] ?? 0;
     if (x !== y) return x > y;
   }
-  return false;
+  return rb !== null && (ra === null || ra > rb);
 }
 
 /** 去掉 Markdown 的加粗、代码、链接和图片标记,只留文字。 */

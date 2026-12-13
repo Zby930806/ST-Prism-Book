@@ -24,7 +24,7 @@ vi.mock('../budget', () => ({
 vi.mock('../prompts', () => ({ MEMORY_BRIEFING_NOTE: '', MEMORY_BRIEFING_END: '' }));
 vi.mock('../timeTag', () => ({
   cleanBody: (s: string) => s, compactTimeLabel: (s: string) => s,
-  latestStoryTime: () => '', splitTimeLabel: () => ({}),
+  latestStoryTime: () => '', splitTimeLabel: () => ({}), withoutRegeneratingTail: (chat: unknown[]) => chat,
 }));
 vi.mock('../timeRel', () => ({ relativeTimeLabel: () => '' }));
 vi.mock('./index', () => ({ ensureRecallIndex: mocks.index }));

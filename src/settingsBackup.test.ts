@@ -272,9 +272,25 @@ describe('导入：合并与保存', () => {
     main.channels = [{ ...main.channels[0], key: 'sk-a-FROM-FILE' }];
     (file.settings.baibai_api_channels as Rec).channels = clone(main.channels);
     const plan = backup.planSettingsImport(file, ext);
-    expect(backup.describeImportPlan(plan).join('\n')).toContain('；本机另有的 1 个保留不动');
+    const info = backup.describeImportPlan(plan).join('\n');
+    expect(info).toContain('；本机另有的 1 个保留不动');
+    expect(info).toContain('文件为副 API 渠道提供了密钥或自定义请求头');
+    expect(info).not.toContain('sk-a-FROM-FILE');
     backup.applySettingsImport(plan);
     expect(settings.apiSettings.channels.map(c => [c.id, c.key])).toEqual([['ch-a', 'sk-a-FROM-FILE'], ['ch-local', 'sk-local-only']]);
+  });
+
+  it('手工填过认证信息的向量和专用设置要提示来源，不显示值，正常备份无此提示', async () => {
+    const { ext, backup } = await setup(localExt);
+    const file = backup.buildSettingsBackup(ext);
+    const describe = () => backup.describeImportPlan(backup.planSettingsImport(file, ext)).join('\n');
+    expect(describe()).not.toContain('核对文件来源');
+    (file.settings.baibai_book as Rec).vector.embedding.key = 'DEMO_FILE_VALUE';
+    (file.settings.prism_book_notes_settings as Rec).channel.customHeaders = 'X-Api-Key: DEMO_FILE_HEADER';
+    const info = describe();
+    expect(info).toContain('文件为向量记忆提供了密钥或自定义请求头');
+    expect(info).toContain('文件为札记设置提供了密钥或自定义请求头');
+    expect(info).not.toContain('DEMO_FILE');
   });
 
   it('本机设置处于只读保护或文件里格式认不出来时跳过，不覆盖', async () => {
@@ -321,9 +337,56 @@ describe('自定义请求头、请求体', () => {
     return e;
   }
 
-  it('导出时自定义请求头和密钥一样去掉，自定义请求体照常导出', async () => {
-    const { ext, backup } = await setup(withCustom);
+  it('分享版默认不带请求体、认证信息、地址参数或片段；自用版保留非认证参数', async () => {
+    const { backup } = await setup(localExt);
+    const channelData = {
+      url: 'https://DEMO_USER:DEMO_PASS@example.org:8080/v1?foo=a%20b&api%5Fkey=DEMO_KEY&access-token=DEMO_AUTH#DEMO_FRAGMENT',
+      customBody: '{"list":[{"X-API-Key":"DEMO_BODY","top_p":0.8}],"max_tokens":1600,"auth":{"token":"DEMO_TOKEN"}}',
+      customHeaders: 'Authorization: DEMO_HEADER',
+    };
+    const source = { baibai_book: { channels: [channelData] } };
+    const before = JSON.stringify(source);
+    const shared = backup.buildSettingsBackup(source);
+    expect(shared.mode).toBe('share');
+    expect((shared.settings.baibai_book as Rec).channels[0]).toEqual({ url: 'https://example.org:8080/v1' });
+    const mine = backup.buildSettingsBackup(source, undefined, 'personal');
+    expect(JSON.stringify(mine)).not.toContain('DEMO_');
+    const saved = (mine.settings.baibai_book as Rec).channels[0];
+    expect(saved.url).toBe('https://example.org:8080/v1?foo=a%20b');
+    expect(JSON.parse(saved.customBody)).toEqual({ list: [{ top_p: 0.8 }], max_tokens: 1600 });
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it('自用版支持逐行参数、嵌套认证字段、注释和解析失败，不回退到原文', async () => {
+    const { backup } = await setup(localExt);
+    const file = backup.buildSettingsBackup({ baibai_book: { channels: [
+      { customBody: '# DEMO_COMMENT\n- api_key：DEMO_FIELD\n- thinking: {"type":"off","Authorization":"DEMO_NESTED"}\ntop_p: 0.9' },
+      { customBody: '{"token":"DEMO_BROKEN"' },
+      { customBody: 'model: DEMO_RESERVED' },
+    ] } }, undefined, 'personal');
+    expect(JSON.stringify(file)).not.toContain('DEMO_');
+    const channels = (file.settings.baibai_book as Rec).channels;
+    expect(JSON.parse(channels[0].customBody)).toEqual({ thinking: { type: 'off' }, top_p: 0.9 });
+    expect(channels[1]).not.toHaveProperty('customBody');
+    expect(channels[2]).not.toHaveProperty('customBody');
+  });
+
+  it('分享版同源保留本机请求体，换服务器不继承，适用于共享和专用 API', async () => {
+    const { ext, backup, settings, notes } = await setup(withCustom);
     const file = backup.buildSettingsBackup(ext);
+    expect(backup.planSettingsImport(file, ext).hasChanges).toBe(false);
+    (file.settings.baibai_api_channels as Rec).channels[0].url = 'https://other.example/v1';
+    (file.settings.prism_book_notes_settings as Rec).channel.url = 'https://other.example/v1';
+    const plan = backup.planSettingsImport(file, ext);
+    expect(backup.describeImportPlan(plan).join('\n')).toContain('自定义请求体');
+    backup.applySettingsImport(plan);
+    expect(settings.apiSettings.channels[0].customBody).toBe('');
+    expect(notes.notesSettings.channel.customBody).toBe('');
+  });
+
+  it('自用版移除自定义请求头和密钥，保留普通请求体参数', async () => {
+    const { ext, backup } = await setup(withCustom);
+    const file = backup.buildSettingsBackup(ext, undefined, 'personal');
     expect(JSON.stringify(file)).not.toContain('LOCAL-SECRET');
     for (const exported of [(file.settings.baibai_book as Rec).channels[0], (file.settings.baibai_api_channels as Rec).channels[0]]) {
       expect(exported).not.toHaveProperty('customHeaders');
@@ -342,15 +405,15 @@ describe('自定义请求头、请求体', () => {
 
   it('导出后原样导入：没有需要改的内容', async () => {
     const { ext, backup } = await setup(withCustom);
-    const plan = backup.planSettingsImport(backup.buildSettingsBackup(ext), ext);
+    const plan = backup.planSettingsImport(backup.buildSettingsBackup(ext, undefined, 'personal'), ext);
     expect(plan.sections.map(s => s.status)).toEqual(['same', 'same', 'same']);
     expect(plan.hasChanges).toBe(false);
-    expect(backup.describeImportPlan(plan).join('\n')).toContain('文件不含密钥和自定义请求头：地址与本机是同一个服务器的，保留本机已填写的');
+    expect(backup.describeImportPlan(plan).join('\n')).toContain('文件省略的密钥、自定义请求头和请求体，只在服务器未变时沿用本机原值');
   });
 
   it('地址还是同一个服务器：保留本机的自定义请求头；自定义请求体按文件里的', async () => {
     const { ext, settings, notes, backup } = await setup(withCustom);
-    const file = backup.buildSettingsBackup(ext);
+    const file = backup.buildSettingsBackup(ext, undefined, 'personal');
     const main = file.settings.baibai_book as Rec;
     main.channels[0].customBody = 'top_p: 0.5';
     (file.settings.baibai_api_channels as Rec).channels = clone(main.channels);
@@ -370,7 +433,7 @@ describe('自定义请求头、请求体', () => {
 
   it('地址换了服务器：自定义请求头和密钥一起不保留，确认框写明', async () => {
     const { ext, settings, notes, backup } = await setup(withCustom);
-    const file = backup.buildSettingsBackup(ext);
+    const file = backup.buildSettingsBackup(ext, undefined, 'personal');
     const main = file.settings.baibai_book as Rec;
     main.channels = [{ ...main.channels[0], url: 'https://other.example/v1' }];
     (file.settings.baibai_api_channels as Rec).channels = clone(main.channels);
@@ -394,7 +457,7 @@ describe('自定义请求头、请求体', () => {
       e.baibai_api_channels.channels = clone(e.baibai_book.channels);
       return e;
     });
-    const file = backup.buildSettingsBackup(ext);
+    const file = backup.buildSettingsBackup(ext, undefined, 'personal');
     const main = file.settings.baibai_book as Rec;
     main.channels = [{ ...main.channels[0], url: 'https://other.example/v1' }];
     (file.settings.baibai_api_channels as Rec).channels = clone(main.channels);
@@ -407,14 +470,14 @@ describe('自定义请求头、请求体', () => {
 
   it('文件里写着自定义请求头（手工改过的文件）时按文件的；没有这两项的旧备份不动本机渠道已填的', async () => {
     const { ext, settings, backup } = await setup(withCustom);
-    const file = backup.buildSettingsBackup(ext);
+    const file = backup.buildSettingsBackup(ext, undefined, 'personal');
     const main = file.settings.baibai_book as Rec;
     main.channels = [{ ...main.channels[0], customHeaders: 'X-From: file' }];
     (file.settings.baibai_api_channels as Rec).channels = clone(main.channels);
     backup.applySettingsImport(backup.planSettingsImport(file, ext));
     expect(settings.apiSettings.channels[0].customHeaders).toBe('X-From: file');
 
-    const old = backup.buildSettingsBackup(ext);
+    const old = backup.buildSettingsBackup(ext, undefined, 'personal');
     const oldMain = old.settings.baibai_book as Rec;
     delete oldMain.channels[0].customBody;
     oldMain.channels[0].name = '旧备份里的名字';
@@ -426,7 +489,7 @@ describe('自定义请求头、请求体', () => {
   it('本机的札记设置是旧版本保存的（还没有这两项）：原样导入仍算没有改动', async () => {
     const { ext, backup } = await setup(localExt);
     expect(ext.prism_book_notes_settings.channel).not.toHaveProperty('customHeaders');
-    const plan = backup.planSettingsImport(backup.buildSettingsBackup(ext), ext);
+    const plan = backup.planSettingsImport(backup.buildSettingsBackup(ext, undefined, 'personal'), ext);
     expect(plan.sections.map(s => s.status)).toEqual(['same', 'same', 'same']);
   });
 });

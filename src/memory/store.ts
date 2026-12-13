@@ -364,14 +364,16 @@ export function scheduleLeafFlush(): void {
   if (!ctx?.saveChat) return;
   if (flushTimer) clearTimeout(flushTimer);
   const sourceChat = ctx.chat;
+  const sourceLength = sourceChat?.length ?? 0;
   const sourceMetadata = ctx.chatMetadata;
   const sourceId = ctx.getCurrentChatId?.();
   flushTimer = setTimeout(() => {
     flushTimer = null;
     const current = getContext();
     // 宿主保存函数可能读取全局当前聊天，不能让上一聊天的定时器落到新聊天。
+    // 酒馆重载当前聊天时先把聊天清空、读回来再填(数组、元数据、聊天 id 都没变):这期间存盘会存成一份空聊天。
     if (current?.chat !== sourceChat || current?.chatMetadata !== sourceMetadata ||
-        current?.getCurrentChatId?.() !== sourceId || memoryWriteIssue()) return;
+        current?.getCurrentChatId?.() !== sourceId || (sourceLength > 0 && !sourceChat?.length) || memoryWriteIssue()) return;
     void ctx.saveChat();
   }, 1500);
 }

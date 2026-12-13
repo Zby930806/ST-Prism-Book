@@ -306,7 +306,7 @@ describe('总注入预算', () => {
     vi.stubGlobal('localStorage', { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k, v), removeItem: (k: string) => data.delete(k) });
     apiSettings.vector.enabled = true;
     vi.spyOn(scope, 'currentVectorDb').mockReturnValue('test');
-    vi.spyOn(scope, 'recallScopes').mockReturnValue(['test']);
+    vi.spyOn(scope, 'recallScopes').mockReturnValue(['test', 'bundle:bundle']);
     vi.spyOn(scope, 'currentBundleHashes').mockReturnValue(['bundle']);
     vi.spyOn(scope, 'currentChatScope').mockReturnValue('test');
     vi.spyOn(scope, 'currentChatId').mockReturnValue('cache-test');
@@ -314,11 +314,12 @@ describe('总注入预算', () => {
     vi.spyOn(rewrite, 'rewriteQuery').mockResolvedValue({ intent: '约定', queries: ['约定'] });
     vi.spyOn(embed, 'embedTexts').mockResolvedValue([new Float32Array([1, 0])]);
     vi.spyOn(embed, 'encodeFloat32Base64').mockReturnValue('AA');
-    vi.spyOn(embed, 'rerankDocuments').mockRejectedValue(new Error('测试:未配重排'));
-    vi.spyOn(vectorStore, 'vecSearch').mockResolvedValue({ results: [{ leafId: 'old', scope: 'test', similarity: 0.99, queryIndex: 0, document: '先前的约定。'.repeat(70), mesFull: null, storyTime: null, msgIndex: 0 }] });
+    apiSettings.vector.rerank.model = ''; // 主动关闭重排，摘要结果可复用
+    vi.spyOn(vectorStore, 'vecSearch').mockResolvedValue({ results: [{ leafId: 'old', scope: 'bundle:bundle', similarity: 0.99, queryIndex: 0, document: '先前的约定。'.repeat(70), mesFull: null, storyTime: null, msgIndex: 0 }] });
     await runVectorRecall();
     await runVectorRecall();
     expect(rewrite.rewriteQuery).toHaveBeenCalledTimes(1);
+    expect(slots.get('baibai_book_vector_recall')).toContain('先前的约定');
     expect(estimateTokens(slots.get('baibai_book_vector_recall') ?? '')).toBeLessThanOrEqual(slotBudget('recall'));
     apiSettings.memoryBudgetTokens = 2000;
     await runVectorRecall();

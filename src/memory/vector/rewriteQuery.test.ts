@@ -35,7 +35,7 @@ vi.mock('../prompts', () => ({
   QUERY_REWRITE_SYSTEM: '系统提示', QUERY_REWRITE_TAIL: '收尾提示',
 }));
 vi.mock('../store', () => ({ memory: { summaries: [] } }));
-vi.mock('../timeTag', () => ({ cleanBody: (s: string) => s }));
+vi.mock('../timeTag', () => ({ cleanBody: (s: string) => s, withoutRegeneratingTail: (chat: unknown[]) => chat }));
 vi.mock('@/memory/taskContext', () => ({ taskContextPrompt: () => '' }));
 
 import {

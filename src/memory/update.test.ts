@@ -149,6 +149,15 @@ describe('版本号与更新说明', () => {
     expect(isNewerVersion('2.0.0', '10.0.0')).toBe(false);
   });
 
+  it('正式版可覆盖同版本候选版，候选序号不当作补丁版本', async () => {
+    const { isNewerVersion } = await load();
+    expect(isNewerVersion('1.4.25', '1.4.25-rc.1')).toBe(true);
+    expect(isNewerVersion('1.4.25-rc.1', '1.4.25')).toBe(false);
+    expect(isNewerVersion('1.4.25-rc.10', '1.4.25-rc.2')).toBe(true);
+    expect(isNewerVersion('1.4.25-rc.1', '1.4.24')).toBe(true);
+    expect(isNewerVersion('1.4.25-rc.1', '1.4.25-rc.1')).toBe(false);
+  });
+
   it('README 中只取比当前版本新的「X.Y.Z 的改动」，新的在前，去掉 Markdown 标记', async () => {
     const { parseUpdateNotes } = await load();
     const notes = parseUpdateNotes(README, PLUGIN_VERSION);

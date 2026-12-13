@@ -8,6 +8,9 @@
 import type { VectorEndpoint, VectorRecallSettings } from '@/api/settings';
 import { normalizeRecallInjectionDepth } from './depth';
 
+/** 检索重写解析器原有的容量。提示词和解析共用同一处定义。 */
+export const MAX_REWRITE_QUERIES = 5;
+
 /** 召回参数的默认值(与 api/settings.ts 一致)。 */
 export const RECALL_PARAM_DEFAULTS = {
   rerankCandidates: 20,
