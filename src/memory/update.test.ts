@@ -7,6 +7,9 @@ vi.mock('@/st/toast', () => ({ toast: vi.fn() }));
 const HEADERS = { 'Content-Type': 'application/json', 'X-CSRF-Token': 'token' };
 const REPO_URL = 'https://github.com/Zby930806/ST-Prism-Book.git';
 const GITEE_URL = 'https://gitee.com/ljbs1106/ST-Prism-Book';
+const GITLAB_URL = 'https://gitlab.com/zsc19940203/ST-Prism-Book';
+/** 浏览器从 GitLab 读文件走的接口 */
+const GITLAB_API = `https://gitlab.com/api/v4/projects/${encodeURIComponent(new URL(GITLAB_URL).pathname.slice(1))}/repository/files/`;
 const README = `# 棱镜宝书
 
 ## 功能
@@ -42,7 +45,10 @@ const FETCH_ERROR = `Server Error: fatal: unable to access '${REPO_URL}/': Faile
 /** TT 酒馆连不上安装来源时检查接口回的报错:原因加上它没连上的那个请求地址(仓库地址后面跟着 /info/refs) */
 const TT_FETCH_ERROR = '连接目标服务失败：当前网络、VPN、代理或接口地址可能暂时不可用。 (https://github.com/Zby930806/ST-Prism-Book/info/refs)';
 const TT_GITEE_ERROR = TT_FETCH_ERROR.replace('https://github.com/Zby930806/ST-Prism-Book', GITEE_URL);
+/** TT 酒馆装扩展不带登录信息,对方要求登录时报的错,里面没有地址 */
+const TT_LOGIN_ERROR = "Failed to prepare Git fetch: No credentials were returned at all as if the credential helper isn't functioning unknowingly";
 const UNREACHABLE_KEY = 'bbs.update.hostUnreachable';
+const LINE_KEY = 'bbs.update.line';
 
 interface Routes {
   discover?: unknown;
@@ -61,13 +67,16 @@ interface Routes {
   raw?: Record<string, string> | null;
   /** 码云接口能读到的文件；不填或为 null 时模拟连不上 */
   gitee?: Record<string, string> | null;
+  /** GitLab 接口能读到的文件；不填或为 null 时模拟连不上 */
+  gitlab?: Record<string, string> | null;
   /** jsDelivr 上的文件；不填或为 null 时模拟连不上 */
   jsdelivr?: Record<string, string> | null;
   /** 本机扩展目录里的 README；不填时读不到 */
   localReadme?: string;
 }
 
-const fileName = (url: string) => url.replace(/\?.*$/, '').split('/').pop() ?? '';
+/** GitLab 接口的地址以「/文件名/raw」结尾 */
+const fileName = (url: string) => decodeURIComponent(url.replace(/\?.*$/, '').replace(/\/raw$/, '').split('/').pop() ?? '');
 const base64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 /** 模拟一个文件来源:files 为 null 时连不上,没有这个文件时 404。 */
 function serve(files: Record<string, string> | null | undefined, url: string): Response {
@@ -98,6 +107,7 @@ function stubFetch(routes: Routes) {
     if (url === '/api/extensions/install') return json({ version: '99.0.0' }, routes.installStatus ?? 200);
     if (url.startsWith('https://raw.githubusercontent.com/')) return serve(routes.raw === undefined ? {} : routes.raw, url);
     if (url.startsWith('https://gitee.com/api/v5/repos/')) return serveGitee(routes.gitee, url);
+    if (url.startsWith('https://gitlab.com/api/v4/projects/')) return serve(routes.gitlab, url);
     if (/^https:\/\/(cdn|fastly)\.jsdelivr\.net\/gh\//.test(url)) return serve(routes.jsdelivr, url);
     if (!url.startsWith('https://') && fileName(url) === 'README.md') return serve(routes.localReadme === undefined ? {} : { 'README.md': routes.localReadme }, url);
     throw new Error('unexpected request ' + url);
@@ -109,6 +119,8 @@ function stubFetch(routes: Routes) {
 /** 请求过的地址(去掉查询参数) */
 const urls = (fetch: ReturnType<typeof stubFetch>) => fetch.mock.calls.map(([url]) => url.replace(/\?.*$/, ''));
 const external = (fetch: ReturnType<typeof stubFetch>) => urls(fetch).filter(url => url.startsWith('https://'));
+/** 读了哪些网站上的 README,按先后 */
+const readmeHosts = (fetch: ReturnType<typeof stubFetch>) => external(fetch).filter(url => fileName(url) === 'README.md').map(url => new URL(url).host);
 const bodyOf = (fetch: ReturnType<typeof stubFetch>, url: string) => JSON.parse(String(fetch.mock.calls.find(([u]) => u === url)![1]!.body));
 
 const behind = { currentBranchName: 'main', currentCommitHash: 'abc1234', isUpToDate: false, remoteUrl: REPO_URL };
@@ -171,7 +183,7 @@ describe('版本号与更新说明', () => {
     expect(parseUpdateNotes(README, '99.0.0')).toEqual([]);
   });
 
-  it('从安装来源的地址认出 GitHub 和码云上的仓库，以及是不是本扩展的线路', async () => {
+  it('从安装来源的地址认出 GitHub、码云和 GitLab 上的仓库，以及是不是本扩展的线路', async () => {
     const { lineOf, repoOf } = await load();
     for (const url of [REPO_URL, 'https://github.com/Zby930806/ST-Prism-Book', 'https://github.com/Zby930806/ST-Prism-Book/', 'git@github.com:Zby930806/ST-Prism-Book.git']) {
       expect(repoOf(url)).toEqual({ host: 'github', repo: 'Zby930806/ST-Prism-Book' });
@@ -179,13 +191,18 @@ describe('版本号与更新说明', () => {
     for (const url of [GITEE_URL, GITEE_URL + '.git', 'git@gitee.com:ljbs1106/ST-Prism-Book.git']) {
       expect(repoOf(url)).toEqual({ host: 'gitee', repo: 'ljbs1106/ST-Prism-Book' });
     }
+    for (const url of [GITLAB_URL, GITLAB_URL + '.git', GITLAB_URL.replace('https://gitlab.com/', 'git@gitlab.com:') + '.git']) {
+      expect(repoOf(url)).toEqual({ host: 'gitlab', repo: new URL(GITLAB_URL).pathname.slice(1) });
+    }
     expect(repoOf('D:/git/ST-Prism-Book')).toBeNull();
     expect(repoOf('https://notgithub.com/a/b')).toBeNull();
     expect(lineOf(repoOf(REPO_URL))).toBe('github');
     expect(lineOf(repoOf('https://github.com/zby930806/st-prism-book'))).toBe('github');
     expect(lineOf(repoOf(GITEE_URL))).toBe('gitee');
+    expect(lineOf(repoOf(GITLAB_URL))).toBe('gitlab');
     expect(lineOf(repoOf('https://github.com/someone/ST-Prism-Book'))).toBe('');
     expect(lineOf(repoOf('https://gitee.com/someone/ST-Prism-Book'))).toBe('');
+    expect(lineOf(repoOf('https://gitlab.com/someone/ST-Prism-Book'))).toBe('');
     expect(lineOf(null)).toBe('');
   });
 
@@ -206,6 +223,13 @@ describe('版本号与更新说明', () => {
     expect(repoInError(`Failed to get extension version: Could not connect to the target service. (${GITEE_URL}/info/refs)`)).toEqual(gitee);
     expect(repoInError(`${GITEE_URL}.git/info/refs?service=git-upload-pack`)).toEqual(gitee);
     expect(repoInError(`POST ${GITEE_URL}.git/git-upload-pack failed`)).toEqual(gitee);
+  });
+
+  it('三条线路的安装地址都认得回来，换用次序里没有自己', async () => {
+    const { lineOf, LINE_URL, LINES, repoOf, siteLabel } = await load();
+    expect(LINES.map(line => lineOf(repoOf(LINE_URL[line])))).toEqual([...LINES]);
+    expect(LINE_URL).toEqual({ github: REPO_URL.replace(/\.git$/, ''), gitee: GITEE_URL, gitlab: GITLAB_URL });
+    expect(LINES.map(line => siteLabel(LINE_URL[line]))).toEqual(['GitHub', '码云', 'GitLab']);
   });
 
   it('码云接口返回的 base64 文件解码成文本（含中文）', async () => {
@@ -255,15 +279,16 @@ describe('检查更新', () => {
     expect(fetch.mock.calls.find(([url]) => url.includes('gitee.com') && url.includes('README.md'))![0]).toContain('?ref=main&t=');
   });
 
-  it('GitHub 和码云都连不上时改走 jsDelivr 读版本号和更新说明', async () => {
+  it('三条线路都连不上时改走 jsDelivr 读版本号和更新说明', async () => {
     const fetch = stubFetch({ version: behind, raw: null, gitee: null, jsdelivr: NEW_RELEASE });
     const { checkForUpdate, updateState } = await load();
     expect(await checkForUpdate()).toBe('available');
     expect(updateState).toMatchObject({ available: true, latest: '99.0.0' });
     expect(updateState.notes.map(n => n.version)).toEqual(['99.0.0', '98.1.0']);
-    expect(external(fetch).filter(url => url.endsWith('README.md'))).toEqual([
+    expect(external(fetch).filter(url => fileName(url) === 'README.md')).toEqual([
       'https://raw.githubusercontent.com/Zby930806/ST-Prism-Book/main/README.md',
       'https://gitee.com/api/v5/repos/ljbs1106/ST-Prism-Book/contents/README.md',
+      `${GITLAB_API}README.md/raw`,
       'https://cdn.jsdelivr.net/gh/Zby930806/ST-Prism-Book@main/README.md',
     ]);
   });
@@ -278,7 +303,37 @@ describe('检查更新', () => {
     expect(external(fetch).every(url => url.startsWith('https://gitee.com/api/v5/repos/ljbs1106/ST-Prism-Book/contents/'))).toBe(true);
   });
 
-  it('安装来源是别人的仓库时只读那个仓库，不读本扩展的码云镜像', async () => {
+  it('安装来源是 GitLab 时，先从 GitLab 的接口读版本号和更新说明，更新记录也链到 GitLab', async () => {
+    const fetch = stubFetch({ version: { ...behind, remoteUrl: GITLAB_URL + '.git' }, raw: null, gitlab: NEW_RELEASE });
+    const { checkForUpdate, updateState } = await load();
+    expect(await checkForUpdate()).toBe('available');
+    expect(updateState).toMatchObject({ available: true, latest: '99.0.0', line: 'gitlab', sourceUnreachable: false });
+    expect(updateState.notes.map(n => n.version)).toEqual(['99.0.0', '98.1.0']);
+    expect(updateState.changelogUrl).toBe(`${GITLAB_URL}/-/blob/main/CHANGELOG.md`);
+    expect(external(fetch).sort()).toEqual([`${GITLAB_API}README.md/raw`, `${GITLAB_API}manifest.json/raw`]);
+    expect(fetch.mock.calls.find(([url]) => url.startsWith(GITLAB_API))![0]).toContain('/raw?ref=main&t=');
+  });
+
+  it.each([
+    ['GitHub', REPO_URL, ['raw.githubusercontent.com', 'gitee.com', 'gitlab.com', 'cdn.jsdelivr.net', 'fastly.jsdelivr.net']],
+    ['码云', GITEE_URL, ['gitee.com', 'gitlab.com', 'raw.githubusercontent.com', 'cdn.jsdelivr.net', 'fastly.jsdelivr.net']],
+    ['GitLab', GITLAB_URL, ['gitlab.com', 'gitee.com', 'raw.githubusercontent.com', 'cdn.jsdelivr.net', 'fastly.jsdelivr.net']],
+  ] as const)('从 %s 安装的先读自己那条线路，再读另外两条，最后才是 jsDelivr', async (_name, remoteUrl, hosts) => {
+    const fetch = stubFetch({ version: { ...behind, remoteUrl }, raw: null });
+    expect(await (await load()).checkForUpdate()).toBe('available');
+    expect(readmeHosts(fetch)).toEqual(hosts);
+  });
+
+  it('记下认出的安装线路；换成别人的仓库后清掉', async () => {
+    stubFetch({ version: { ...behind, remoteUrl: GITLAB_URL, isUpToDate: true } });
+    await (await load()).checkForUpdate(true);
+    expect(storage.get(LINE_KEY)).toBe('gitlab');
+    stubFetch({ version: { ...behind, remoteUrl: 'https://gitlab.com/someone/ST-Prism-Book', isUpToDate: true } });
+    await (await load()).checkForUpdate(true);
+    expect(storage.has(LINE_KEY)).toBe(false);
+  });
+
+  it('安装来源是别人的仓库时只读那个仓库，不读本扩展的其他线路', async () => {
     const fetch = stubFetch({ version: { ...behind, remoteUrl: 'https://github.com/someone/ST-Prism-Book' }, raw: null, jsdelivr: null });
     const { checkForUpdate, updateState } = await load();
     expect(await checkForUpdate()).toBe('available');
@@ -311,9 +366,7 @@ describe('检查更新', () => {
     expect(await checkForUpdate()).toBe('available');
     expect(updateState).toMatchObject({ available: true, latest: '', notes: [], notesLoading: false });
     expect(updateState.changelogUrl).toContain('github.com/Zby930806/ST-Prism-Book');
-    expect(fetch.mock.calls.filter(([url]) => url.includes('README.md')).map(([url]) => new URL(url).host)).toEqual([
-      'raw.githubusercontent.com', 'gitee.com', 'cdn.jsdelivr.net', 'fastly.jsdelivr.net',
-    ]);
+    expect(readmeHosts(fetch)).toEqual(['raw.githubusercontent.com', 'gitee.com', 'gitlab.com', 'cdn.jsdelivr.net', 'fastly.jsdelivr.net']);
   });
 
   it.each([
@@ -397,17 +450,38 @@ describe('检查更新', () => {
   });
 });
 
-describe('酒馆连不上安装来源时从另一条线路查', () => {
-  it('git fetch 连不上 GitHub：浏览器先从码云读版本号，有新版本时提示改从码云安装', async () => {
-    const fetch = stubFetch({ versionText: FETCH_ERROR, raw: null, gitee: NEW_RELEASE });
+describe('酒馆连不上安装来源时从别的线路查', () => {
+  it('git fetch 连不上 GitHub：浏览器读码云和 GitLab 上的版本号，一样新时提示改从码云安装', async () => {
+    const fetch = stubFetch({ versionText: FETCH_ERROR, raw: null, gitee: NEW_RELEASE, gitlab: NEW_RELEASE });
     const { checkForUpdate, updateState } = await load();
     expect(await checkForUpdate()).toBe('available');
-    expect(updateState).toMatchObject({ available: true, latest: '99.0.0', line: 'github', sourceUnreachable: true, unsupportedReason: '' });
+    expect(updateState).toMatchObject({ available: true, latest: '99.0.0', line: 'github', sourceUnreachable: true, mirror: 'gitee', unsupportedReason: '' });
     expect(updateState.notes.map(n => n.version)).toEqual(['99.0.0', '98.1.0']);
     expect(updateState.changelogUrl).toBe('https://gitee.com/ljbs1106/ST-Prism-Book/blob/main/CHANGELOG.md');
-    // 码云排在最前,读到了就不再试 GitHub
-    expect(external(fetch).every(url => url.startsWith('https://gitee.com/'))).toBe(true);
+    // 更新说明从选中的那条读;酒馆连不上的 GitHub 不再试
+    expect(readmeHosts(fetch)).toEqual(['gitee.com']);
+    expect(external(fetch).some(url => url.includes('githubusercontent'))).toBe(false);
     expect(storage.has('bbs.update.lastCheck')).toBe(false);
+  });
+
+  it('另外两条线路里挑版本最新的推荐：有一条没跟上或连不上时用另一条', async () => {
+    const OLD = { 'manifest.json': JSON.stringify({ version: PLUGIN_VERSION }), 'README.md': README };
+    for (const gitee of [OLD, null]) {
+      stubFetch({ versionText: FETCH_ERROR, raw: null, gitee, gitlab: NEW_RELEASE });
+      const { checkForUpdate, defaultSwitchTarget, updateState } = await load();
+      expect(await checkForUpdate()).toBe('available');
+      expect(updateState).toMatchObject({ latest: '99.0.0', line: 'github', mirror: 'gitlab', changelogUrl: `${GITLAB_URL}/-/blob/main/CHANGELOG.md` });
+      expect(defaultSwitchTarget()).toBe('gitlab');
+    }
+  });
+
+  it('报错里没有地址（对方要求登录、超时等）时照上次认出的线路算，不推荐正连不上的那条', async () => {
+    storage.set(LINE_KEY, 'gitee');
+    stubFetch({ versionText: TT_LOGIN_ERROR, gitee: NEW_RELEASE, gitlab: NEW_RELEASE });
+    const { checkForUpdate, defaultSwitchTarget, updateState } = await load();
+    expect(await checkForUpdate()).toBe('available');
+    expect(updateState).toMatchObject({ line: 'gitee', sourceUnreachable: true, mirror: 'gitlab' });
+    expect(defaultSwitchTarget()).toBe('gitlab');
   });
 
   it('码云上不比当前新时为已是最新，连同「酒馆连不上」一起记下，3 小时内刷新页面沿用', async () => {
@@ -418,7 +492,7 @@ describe('酒馆连不上安装来源时从另一条线路查', () => {
     const fetch = stubFetch({});
     const again = await load();
     expect(await again.checkForUpdate()).toBe('up-to-date');
-    expect(again.updateState).toMatchObject({ line: 'github', sourceUnreachable: true });
+    expect(again.updateState).toMatchObject({ line: 'github', sourceUnreachable: true, mirror: 'gitee' });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -432,17 +506,20 @@ describe('酒馆连不上安装来源时从另一条线路查', () => {
     }
   });
 
-  it('安装来源是码云而酒馆连不上码云时，改从 GitHub 查', async () => {
-    const fetch = stubFetch({ versionText: `fatal: unable to access '${GITEE_URL}.git/': Could not resolve host: gitee.com`, raw: NEW_RELEASE });
+  it.each([
+    ['码云', GITEE_URL, 'gitee', { gitlab: NEW_RELEASE, raw: NEW_RELEASE }, 'gitlab', `${GITLAB_URL}/-/blob/main/CHANGELOG.md`],
+    ['码云（GitLab 也不通）', GITEE_URL, 'gitee', { raw: NEW_RELEASE }, 'github', 'https://github.com/Zby930806/ST-Prism-Book/blob/main/CHANGELOG.md'],
+    ['GitLab', GITLAB_URL, 'gitlab', { gitee: NEW_RELEASE, raw: NEW_RELEASE }, 'gitee', 'https://gitee.com/ljbs1106/ST-Prism-Book/blob/main/CHANGELOG.md'],
+  ] as const)('酒馆连不上%s时，按次序换用别的线路', async (_name, url, line, files, mirror, changelogUrl) => {
+    const fetch = stubFetch({ versionText: `fatal: unable to access '${url}.git/': Could not resolve host`, ...files });
     const { checkForUpdate, updateState } = await load();
     expect(await checkForUpdate()).toBe('available');
-    expect(updateState).toMatchObject({ line: 'gitee', sourceUnreachable: true });
-    expect(external(fetch)[0]).toMatch(/^https:\/\/raw\.githubusercontent\.com\/Zby930806\/ST-Prism-Book\//);
-    expect(updateState.changelogUrl).toBe('https://github.com/Zby930806/ST-Prism-Book/blob/main/CHANGELOG.md');
+    expect(updateState).toMatchObject({ line, sourceUnreachable: true, mirror, changelogUrl });
+    expect(external(fetch).some(u => new URL(u).host === new URL(url).host)).toBe(false);
   });
 
-  it('另一条线路也读不到版本号时算没查成', async () => {
-    stubFetch({ versionText: FETCH_ERROR, raw: null, gitee: null, jsdelivr: null });
+  it('别的线路都读不到版本号时算没查成', async () => {
+    stubFetch({ versionText: FETCH_ERROR, raw: null, gitee: null, gitlab: null, jsdelivr: null });
     const { checkForUpdate, updateState } = await load();
     expect(await checkForUpdate()).toBe('failed');
     expect(updateState).toMatchObject({ available: false, sourceUnreachable: false });
@@ -478,13 +555,12 @@ describe('TT 酒馆连不上安装来源时（每连不上一次它都弹「后�
     vi.stubGlobal('__TAURI_RUNNING__', true);
   });
 
-  it('认出安装来源是码云，改从 GitHub 查；记下没连上，一天内的自动检查不再让酒馆去连，直接由浏览器查', async () => {
+  it('认出安装来源是码云，改从别的线路查；记下没连上，一天内的自动检查不再让酒馆去连，直接由浏览器查', async () => {
     vi.useFakeTimers();
     let fetch = stubFetch({ versionText: TT_GITEE_ERROR, raw: NEW_RELEASE });
     const first = await load();
     expect(await first.checkForUpdate()).toBe('available');
-    expect(first.updateState).toMatchObject({ line: 'gitee', sourceUnreachable: true, latest: '99.0.0' });
-    expect(external(fetch)[0]).toMatch(/^https:\/\/raw\.githubusercontent\.com\/Zby930806\/ST-Prism-Book\//);
+    expect(first.updateState).toMatchObject({ line: 'gitee', sourceUnreachable: true, mirror: 'github', latest: '99.0.0' });
     expect(JSON.parse(storage.get(UNREACHABLE_KEY)!)).toMatchObject({ source: 'gitee', version: PLUGIN_VERSION });
     // 刷新页面:有新版本时检查结论不沿用,但这次不让酒馆去连,结论相同
     fetch = stubFetch({ versionText: TT_GITEE_ERROR, raw: NEW_RELEASE });
@@ -510,8 +586,8 @@ describe('TT 酒馆连不上安装来源时（每连不上一次它都弹「后�
     const later = await load();
     expect(await later.checkForUpdate()).toBe('up-to-date');
     expect(hostChecks(fetch)).toBe(0);
-    expect(external(fetch).every(url => url.startsWith('https://gitee.com/api/v5/repos/ljbs1106/ST-Prism-Book/contents/'))).toBe(true);
-    expect(later.updateState).toMatchObject({ line: 'github', sourceUnreachable: true });
+    expect(readmeHosts(fetch)).toEqual(['gitee.com']);
+    expect(later.updateState).toMatchObject({ line: 'github', sourceUnreachable: true, mirror: 'gitee' });
   });
 
   it('手动检查照常让酒馆去连；连上了就清掉记录，之后的自动检查照常', async () => {
@@ -563,7 +639,18 @@ describe('TT 酒馆连不上安装来源时（每连不上一次它都弹「后�
     expect(storage.has(UNREACHABLE_KEY)).toBe(false);
   });
 
-  it('改用另一条线路装好后清掉记录', async () => {
+  it('装着的是 GitLab 线路、又连不上时，一天内的自动检查同样直接由浏览器查', async () => {
+    stubFetch({ versionText: TT_FETCH_ERROR.replace('https://github.com/Zby930806/ST-Prism-Book', GITLAB_URL), gitee: NEW_RELEASE });
+    expect(await (await load()).checkForUpdate()).toBe('available');
+    expect(JSON.parse(storage.get(UNREACHABLE_KEY)!)).toMatchObject({ source: 'gitlab' });
+    const fetch = stubFetch({ gitee: NEW_RELEASE });
+    const again = await load();
+    expect(await again.checkForUpdate()).toBe('available');
+    expect(hostChecks(fetch)).toBe(0);
+    expect(again.updateState).toMatchObject({ line: 'gitlab', mirror: 'gitee' });
+  });
+
+  it('换线路装好后清掉记录', async () => {
     vi.useFakeTimers();
     storage.set(UNREACHABLE_KEY, JSON.stringify({ at: Date.now(), source: 'github', version: PLUGIN_VERSION }));
     stubFetch({ gitee: SAME_VERSION });
@@ -713,7 +800,7 @@ describe('安装更新', () => {
   });
 });
 
-describe('改用另一条线路', () => {
+describe('更换线路', () => {
   const SAME_VERSION = { 'manifest.json': JSON.stringify({ version: PLUGIN_VERSION }) };
 
   it('先确认浏览器读得到码云，再请酒馆删除安装目录、从码云重新安装，成功后自动刷新', async () => {
@@ -732,11 +819,23 @@ describe('改用另一条线路', () => {
     expect(bodyOf(fetch, '/api/extensions/install')).toEqual({ url: GITEE_URL, global: false });
     expect(storage.get('bbs.update.from')).toBe(PLUGIN_VERSION);
     expect(storage.get('bbs.update.switchedTo')).toBe('gitee');
+    expect(storage.get(LINE_KEY)).toBe('gitee');
     // 上次检查记下的线路作废
     expect(storage.has('bbs.update.lastCheck')).toBe(false);
     expect(updateState).toMatchObject({ updating: true, error: '', reinstallPending: false, switchTarget: 'gitee' });
     vi.advanceTimersByTime(RELOAD_DELAY_MS);
     expect(location.reload).toHaveBeenCalledOnce();
+  });
+
+  it('改用 GitLab 时从 GitLab 的接口确认版本，再从 GitLab 的地址安装', async () => {
+    vi.useFakeTimers();
+    const fetch = stubFetch({ gitlab: SAME_VERSION });
+    const { switchLine, updateState } = await load();
+    await switchLine('gitlab');
+    expect(urls(fetch).filter(url => !url.endsWith('/discover'))).toEqual([`${GITLAB_API}manifest.json/raw`, '/api/extensions/delete', '/api/extensions/install']);
+    expect(bodyOf(fetch, '/api/extensions/install')).toEqual({ url: GITLAB_URL, global: false });
+    expect(storage.get('bbs.update.switchedTo')).toBe('gitlab');
+    expect(updateState.error).toBe('');
   });
 
   it('改用 GitHub 时读 GitHub 上的文件确认；装在共用目录时按 global 删除和安装', async () => {
@@ -752,7 +851,7 @@ describe('改用另一条线路', () => {
   it.each([
     ['浏览器读不到码云', { gitee: null }, '连不上码云'],
     ['码云上的版本比当前旧', { gitee: { 'manifest.json': JSON.stringify({ version: '0.0.1' }) } }, '码云上还是旧版本 v0.0.1'],
-    ['只有管理员能改共用目录', { gitee: SAME_VERSION, deleteStatus: 403 }, '只有管理员账号能改用线路'],
+    ['只有管理员能改共用目录', { gitee: SAME_VERSION, deleteStatus: 403 }, '只有管理员账号能换线路'],
     ['酒馆没能删除安装目录', { gitee: SAME_VERSION, deleteStatus: 500 }, '酒馆没能删除现有的安装目录（HTTP 500）'],
   ] as const)('%s时不改动现有的安装，说明原因', async (_name, routes, reason) => {
     const fetch = stubFetch(routes);
@@ -767,11 +866,15 @@ describe('改用另一条线路', () => {
   it('删除后没装上时记下，窗口不能关；再试时不再删除，可以换一条线路装', async () => {
     vi.useFakeTimers();
     let fetch = stubFetch({ gitee: SAME_VERSION, installStatus: 500 });
-    const { closeSwitchDialog, openSwitchDialog, switchLine, updateState, RELOAD_DELAY_MS } = await load();
+    const { closeSwitchDialog, openSwitchDialog, switchChoices, switchLine, updateState, RELOAD_DELAY_MS } = await load();
+    updateState.line = 'github';
     openSwitchDialog('gitee');
+    expect(switchChoices()).toEqual(['gitee', 'gitlab']);
     await expect(switchLine('gitee')).rejects.toThrow('旧版本已删除，但酒馆没能从码云下载新版本');
     expect(updateState.error).toContain(GITEE_URL);
     expect(updateState).toMatchObject({ reinstallPending: true, updating: false, switchDialogOpen: true });
+    // 旧的已经删掉,三条线路都可以选
+    expect(switchChoices()).toEqual(['github', 'gitee', 'gitlab']);
     closeSwitchDialog();
     expect(updateState.switchDialogOpen).toBe(true);
     fetch = stubFetch({});
@@ -798,6 +901,10 @@ describe('改用另一条线路', () => {
     loaded = await load();
     await loaded.announceUpdated();
     expect(loaded.toast.mock.calls).toEqual([['已改用 GitHub 线路，之后从 GitHub 检查和安装更新。', 'success']]);
+    storage.set('bbs.update.switchedTo', 'gitlab');
+    loaded = await load();
+    await loaded.announceUpdated();
+    expect(loaded.toast.mock.calls).toEqual([['已改用 GitLab 线路，之后从 GitLab 检查和安装更新。', 'success']]);
   });
 });
 
@@ -824,19 +931,30 @@ describe('更新窗口', () => {
     expect(updateState.dialogOpen).toBe(true);
   });
 
-  it('「改用线路」窗口：默认改用当前线路以外的那条，打开时关掉更新窗口', async () => {
-    const { closeSwitchDialog, openSwitchDialog, openUpdateDialog, updateState } = await load();
+  it('「更换线路」窗口：列出正在用的以外的线路，默认选换用次序里的第一条，打开时关掉更新窗口', async () => {
+    const { closeSwitchDialog, openSwitchDialog, openUpdateDialog, switchChoices, updateState } = await load();
     openUpdateDialog();
     openSwitchDialog();
     expect(updateState).toMatchObject({ dialogOpen: false, switchDialogOpen: true, switchTarget: 'gitee' });
     closeSwitchDialog();
     expect(updateState.switchDialogOpen).toBe(false);
-    updateState.line = 'gitee';
-    openSwitchDialog();
-    expect(updateState.switchTarget).toBe('github');
+    for (const [line, choices, target] of [['github', ['gitee', 'gitlab'], 'gitee'], ['gitee', ['github', 'gitlab'], 'gitlab'], ['gitlab', ['github', 'gitee'], 'gitee']] as const) {
+      updateState.line = line;
+      openSwitchDialog();
+      expect(switchChoices()).toEqual(choices);
+      expect(updateState.switchTarget).toBe(target);
+    }
     updateState.updating = true;
     closeSwitchDialog();
     expect(updateState.switchDialogOpen).toBe(true);
+  });
+
+  it('默认改用的线路：酒馆连不上时用这次读到最新版的那条，连得上时回到固定次序', async () => {
+    const { defaultSwitchTarget, updateState } = await load();
+    Object.assign(updateState, { line: 'gitee', mirror: 'github', sourceUnreachable: true });
+    expect(defaultSwitchTarget()).toBe('github');
+    updateState.sourceUnreachable = false;
+    expect(defaultSwitchTarget()).toBe('gitlab');
   });
 
   it('「更新完成」窗口可以关闭', async () => {

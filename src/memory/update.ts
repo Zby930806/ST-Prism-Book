@@ -2,16 +2,16 @@
  * 检查与安装更新(做法同酒馆助手):
  * - 检查:请酒馆服务器对本扩展的安装目录执行 git fetch(/api/extensions/version),落后于安装来源时为「有新版本」。
  *   与酒馆「管理扩展」走同一条路,浏览器连不上 GitHub 也能查;新版本号和更新说明另由浏览器读取
- *   (GitHub 原始文件、码云接口、jsDelivr 依次尝试),都读不到只提示有新版本。
- * - 酒馆查不成(git fetch 失败或超时,国内连 GitHub 常见)时,改由浏览器读另一条线路上的版本号;
+ *   (各线路自己的文件、jsDelivr 依次尝试),都读不到只提示有新版本。
+ * - 酒馆查不成(git fetch 失败或超时,国内连 GitHub 常见)时,改由浏览器读另外几条线路上的版本号,取最新的一条;
  *   有新版本时提示改从那条线路重新安装。
  * - TT 酒馆每连不上一次安装来源,都会自己弹一条红色的「后端错误」(原版酒馆不出声)。所以在 TT 酒馆里记下「没连上」,
  *   之后一天内的自动检查不再让它去连,直接由浏览器查;手动检查(设置页的「检查更新」、更新窗口的「重新检查」)照常让它去连。
  * - 提示:设置导航亮角标、设置页显示「更新」;打开宝书时弹出更新窗口,每次打开酒馆最多自动弹一次。
  * - 安装:确认后调用酒馆的扩展更新接口(/api/extensions/update,即 git pull),成功后自动刷新酒馆;
  *   刷新后从本机新装好的 README 读出这次的更新内容弹出来,不依赖外网。
- * - 线路:本扩展在 GitHub 和码云(国内镜像)各有一份,内容相同。改用另一条线路时,先请酒馆删除安装目录,
- *   再从另一条线路的地址重新安装(/api/extensions/install,即 git clone),之后检查和更新都走那条线路。
+ * - 线路:本扩展在 GitHub、码云(国内镜像)和 GitLab 各有一份,内容相同。换线路时,先请酒馆删除安装目录,
+ *   再从那条线路的地址重新安装(/api/extensions/install,即 git clone),之后检查和更新都走那条线路。
  * 安装来源是原版柏宝书仓库时不提示、不更新,以免把本扩展换成原版;不是用仓库地址安装的(手动复制)无法在插件内更新。
  */
 import { reactive } from 'vue';
@@ -20,20 +20,33 @@ import { getContext } from '@/st/context';
 import { toast } from '@/st/toast';
 import { PLUGIN_VERSION, versionedAssetUrl } from '@/version';
 
-export const INTERNAL_UPDATE_NOTICE = '有新版本时，打开宝书会弹出更新窗口，更新完成后自动刷新酒馆；也可以在酒馆的「管理扩展」里更新。GitHub 和码云（国内镜像）内容相同，连不上 GitHub 时改用码云。只从这两处更新，不会装上原版柏宝书的更新。';
+export const INTERNAL_UPDATE_NOTICE = '有新版本时，打开宝书会弹出更新窗口，更新完成后自动刷新酒馆；也可以在酒馆的「管理扩展」里更新。GitHub、码云（国内镜像）和 GitLab 内容相同，连不上时换一条线路。只从这三处更新，不会装上原版柏宝书的更新。';
 
-/** 更新线路:本扩展的 GitHub 仓库和码云镜像,内容相同,每次发布同时推送。 */
-export type UpdateLine = 'github' | 'gitee';
-const OFFICIAL_REPOS: Record<UpdateLine, string> = { github: 'Zby930806/ST-Prism-Book', gitee: 'ljbs1106/ST-Prism-Book' };
-export const LINE_LABEL: Record<UpdateLine, string> = { github: 'GitHub', gitee: '码云' };
+/** 更新线路:本扩展在三个网站上的仓库,内容相同,每次发布同时推送。用户名各不相同。 */
+export type UpdateLine = 'github' | 'gitee' | 'gitlab';
+const OFFICIAL_REPOS: Record<UpdateLine, string> = { github: 'Zby930806/ST-Prism-Book', gitee: 'ljbs1106/ST-Prism-Book', gitlab: 'zsc19940203/ST-Prism-Book' };
+const LINE_HOST: Record<UpdateLine, string> = { github: 'github.com', gitee: 'gitee.com', gitlab: 'gitlab.com' };
+export const LINE_LABEL: Record<UpdateLine, string> = { github: 'GitHub', gitee: '码云', gitlab: 'GitLab' };
+export const LINES: readonly UpdateLine[] = ['github', 'gitee', 'gitlab'];
 /** 各线路的安装地址,即酒馆「安装扩展」里填的地址。 */
 export const LINE_URL: Record<UpdateLine, string> = {
-  github: `https://github.com/${OFFICIAL_REPOS.github}`,
-  gitee: `https://gitee.com/${OFFICIAL_REPOS.gitee}`,
+  github: `https://${LINE_HOST.github}/${OFFICIAL_REPOS.github}`,
+  gitee: `https://${LINE_HOST.gitee}/${OFFICIAL_REPOS.gitee}`,
+  gitlab: `https://${LINE_HOST.gitlab}/${OFFICIAL_REPOS.gitlab}`,
 };
 
-export function otherLine(line: UpdateLine): UpdateLine {
-  return line === 'github' ? 'gitee' : 'github';
+/** 一条线路不通时换用另外几条的次序:码云在国内最稳,排在前面;从码云安装的多半连不上 GitHub,先换 GitLab。 */
+const FALLBACK: Record<UpdateLine, readonly [UpdateLine, UpdateLine]> = {
+  github: ['gitee', 'gitlab'],
+  gitee: ['gitlab', 'github'],
+  gitlab: ['gitee', 'github'],
+};
+
+const isLine = (value: unknown): value is UpdateLine => LINES.includes(value as UpdateLine);
+
+/** 网址在哪个网站上;认不出时按 GitHub 算。 */
+export function siteLabel(url: string): string {
+  return LINE_LABEL[LINES.find(line => url.startsWith(`https://${LINE_HOST[line]}/`)) ?? 'github'];
 }
 
 /** 中文与英文、数字相邻处加空格(插件里的文字都这样写):线路名有中文也有英文,拼进句子后统一处理。 */
@@ -54,17 +67,17 @@ export const updateState = reactive({
   /** 安装来源有新的提交,可以更新 */
   available: false,
   checking: false,
-  /** 正在更新或改用另一条线路,或已完成、等待刷新 */
+  /** 正在更新或换线路,或已完成、等待刷新 */
   updating: false,
   /** 比当前版本新的更新说明,新的在前 */
   notes: [] as UpdateNote[],
   /** 正在读取更新说明 */
   notesLoading: false,
-  /** 在网页上查看完整更新记录的地址;安装来源不是 GitHub 或码云时为空 */
+  /** 在网页上查看完整更新记录的地址;认不出安装来源时为空 */
   changelogUrl: '',
   /** 更新窗口是否打开 */
   dialogOpen: false,
-  /** 上次更新或改用线路失败的原因,显示在窗口里 */
+  /** 上次更新或换线路失败的原因,显示在窗口里 */
   error: '',
   /** 刚在宝书里更新完:更新前的版本号和这次的更新内容(读本机 README),显示「更新完成」窗口 */
   updatedFrom: '',
@@ -74,14 +87,15 @@ export const updateState = reactive({
   unsupportedReason: '' as '' | 'manual' | 'upstream' | 'missing',
   /** 安装来源是本扩展的哪条线路;其他仓库或认不出时为空 */
   line: '' as UpdateLine | '',
-  /** 上次检查时酒馆连不上安装来源,结论是浏览器从另一条线路读到的;这时有新版本只能改从那条线路安装 */
+  /** 上次检查时酒馆连不上安装来源,结论是浏览器从别的线路(mirror)读到的;这时有新版本只能改从那条线路安装 */
   sourceUnreachable: false,
-  /** 酒馆拉取新版本失败(服务器连不上安装来源,或目录里的文件被改动过),可以改从另一条线路安装 */
+  mirror: '' as UpdateLine | '',
+  /** 酒馆拉取新版本失败(服务器连不上安装来源,或目录里的文件被改动过),可以换一条线路安装 */
   offerSwitch: false,
-  /** 「改用另一条线路」窗口是否打开,和要改用的线路 */
+  /** 「更换线路」窗口是否打开,和要改用的线路 */
   switchDialogOpen: false,
   switchTarget: 'gitee' as UpdateLine,
-  /** 改用线路时旧的安装目录已删除、新线路还没装上:装好之前不能关闭窗口 */
+  /** 换线路时旧的安装目录已删除、新线路还没装上:装好之前不能关闭窗口 */
   reinstallPending: false,
 });
 
@@ -94,8 +108,10 @@ const UPSTREAM_REPO = /baibai-git\/ST-BaiBai-Book/i;
 export const RELOAD_DELAY_MS = 1500;
 /** 插件内更新前记下的版本号,刷新后据此提示一次更新结果。 */
 const UPDATED_FROM_KEY = 'bbs.update.from';
-/** 改用另一条线路时记下新线路,刷新后提示一次。 */
+/** 换线路时记下新线路,刷新后提示一次。 */
 const SWITCHED_TO_KEY = 'bbs.update.switchedTo';
+/** 上次认出的安装线路:酒馆没查成、报错里又看不出安装来源时(超时、对方要求登录等)照它算。 */
+const LINE_KEY = 'bbs.update.line';
 /** 自动弹出的更新说明最多列几个版本。 */
 const NOTES_LIMIT = 5;
 /** 上次自动检查的时间和结果:已是最新或不能更新时,这段时间内刷新页面不再让酒馆去查(手动「检查更新」不受限)。 */
@@ -158,11 +174,11 @@ export interface RepoRef {
   repo: string;
 }
 
-/** 安装来源是 GitHub 或码云上的仓库时返回所在网站和「owner/repo」;其他来源(本地路径等)返回 null。 */
+/** 安装来源是 GitHub、码云或 GitLab 上的仓库时返回所在网站和「owner/repo」;其他来源(本地路径等)返回 null。 */
 export function repoOf(remoteUrl: string): RepoRef | null {
-  const m = /\b(github\.com|gitee\.com)[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(remoteUrl.trim());
-  if (!m) return null;
-  return { host: m[1]?.toLowerCase() === 'gitee.com' ? 'gitee' : 'github', repo: `${m[2]}/${m[3]}` };
+  const m = /\b(github\.com|gitee\.com|gitlab\.com)[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(remoteUrl.trim());
+  const host = LINES.find(line => LINE_HOST[line] === m?.[1]?.toLowerCase());
+  return m && host ? { host, repo: `${m[2]}/${m[3]}` } : null;
 }
 
 /** 仓库是本扩展的哪条线路;其他仓库返回空串。 */
@@ -246,10 +262,10 @@ async function fetchText(url: string, bust = true): Promise<string> {
   }
 }
 
-/** 读新版本号和更新说明的一处来源:码云接口返回 JSON(文件内容为 base64),其余直接返回文件。 */
+/** 读新版本号和更新说明的一处来源。返回的不是文件原文时用 decode 取出文件内容。 */
 interface ReleaseSource {
   url: (file: string) => string;
-  gitee: boolean;
+  decode?: (text: string) => string;
 }
 
 /** 分支名放进网址路径:各段分别转义,保留斜杠。 */
@@ -263,24 +279,35 @@ function githubSources(repo: string, branch: string): ReleaseSource[] {
     `https://raw.githubusercontent.com/${repo}/${ref}/`,
     `https://cdn.jsdelivr.net/gh/${repo}@${ref}/`,
     `https://fastly.jsdelivr.net/gh/${repo}@${ref}/`,
-  ].map(base => ({ url: (file: string) => base + file, gitee: false }));
+  ].map(base => ({ url: (file: string) => base + file }));
 }
 
 function giteeSource(repo: string, branch: string): ReleaseSource {
-  // 码云的原始文件地址不允许网页跨域读取,接口可以(匿名每小时 60 次)
-  return { url: file => `https://gitee.com/api/v5/repos/${repo}/contents/${file}?ref=${encodeURIComponent(branch)}`, gitee: true };
+  // 码云的原始文件地址不允许网页跨域读取,接口可以(匿名每小时 60 次),返回 JSON,文件内容为 base64
+  return { url: file => `https://gitee.com/api/v5/repos/${repo}/contents/${file}?ref=${encodeURIComponent(branch)}`, decode: decodeGiteeFile };
+}
+
+function gitlabSource(repo: string, branch: string): ReleaseSource {
+  // GitLab 的原始文件地址同样不允许跨域,接口可以,返回的就是文件
+  return { url: file => `https://gitlab.com/api/v4/projects/${encodeURIComponent(repo)}/repository/files/${encodeURIComponent(file)}/raw?ref=${encodeURIComponent(branch)}` };
+}
+
+/** 一个仓库的来源,第一个是仓库自己的文件;GitHub 的另有 jsDelivr 两处。 */
+function repoSources({ host, repo }: RepoRef, branch: string): ReleaseSource[] {
+  if (host === 'gitee') return [giteeSource(repo, branch)];
+  if (host === 'gitlab') return [gitlabSource(repo, branch)];
+  return githubSources(repo, branch);
 }
 
 /**
- * 读新版本号和更新说明的线路,依次尝试。安装来源是本扩展的仓库时,先读 first 指定的线路(默认是安装来源所在的网站),
- * 再读另一条;码云排在 jsDelivr 前:国内能访问,读到的是仓库里的最新文件。
+ * 读新版本号和更新说明的来源,依次尝试。安装来源是本扩展的仓库时,先读 first 指定的线路(默认是安装来源所在的网站),
+ * 再按 FALLBACK 的次序读另外两条,最后是 jsDelivr:各线路自己的文件总是最新的,
  * jsDelivr 对分支最多缓存 12 小时,发布后要清缓存(见 docs/INTERNAL-RELEASE.md);读到的旧内容只会少列几条说明。
  */
 export function releaseSources(source: RepoRef, branch: string, first: UpdateLine = source.host): ReleaseSource[] {
-  if (!lineOf(source)) return source.host === 'gitee' ? [giteeSource(source.repo, branch)] : githubSources(source.repo, branch);
-  const github = githubSources(OFFICIAL_REPOS.github, branch);
-  const gitee = giteeSource(OFFICIAL_REPOS.gitee, branch);
-  return first === 'gitee' ? [gitee, ...github] : [...github.slice(0, 1), gitee, ...github.slice(1)];
+  if (!lineOf(source)) return repoSources(source, branch);
+  const lines = [first, ...FALLBACK[first]].map(host => repoSources({ host, repo: OFFICIAL_REPOS[host] }, branch));
+  return [...lines.map(own => own[0]), ...lines.flatMap(own => own.slice(1))].filter(x => x !== undefined);
 }
 
 /** 码云接口返回的文件(base64)解码成文本;格式不对时返回空串。 */
@@ -296,7 +323,7 @@ export function decodeGiteeFile(json: string): string {
 
 async function readFile(source: ReleaseSource, file: string): Promise<string> {
   const text = await fetchText(source.url(file));
-  return source.gitee && text ? decodeGiteeFile(text) : text;
+  return source.decode && text ? source.decode(text) : text;
 }
 
 function manifestVersion(text: string): string {
@@ -329,8 +356,7 @@ function applyRelease(release: Release | null): void {
 }
 
 function changelogUrlOf(source: RepoRef, branch: string): string {
-  const site = source.host === 'gitee' ? 'gitee.com' : 'github.com';
-  return `https://${site}/${source.repo}/blob/${pathRef(branch)}/CHANGELOG.md`;
+  return `https://${LINE_HOST[source.host]}/${source.repo}/${source.host === 'gitlab' ? '-/' : ''}blob/${pathRef(branch)}/CHANGELOG.md`;
 }
 
 function noUpdate(result: UpdateCheckResult, reason: typeof updateState.unsupportedReason = ''): UpdateCheckResult {
@@ -341,12 +367,31 @@ function noUpdate(result: UpdateCheckResult, reason: typeof updateState.unsuppor
   return result;
 }
 
-/** 酒馆没连上的安装来源:本扩展的某条线路;报错里认不出(unknown,按 GitHub 算,多数是从 GitHub 安装的);别人的仓库(other,没有另一条线路可查)。 */
+/** 酒馆没连上的安装来源:本扩展的某条线路;认不出(unknown,按 GitHub 算,多数是从 GitHub 安装的);别人的仓库(other,没有别的线路可查)。 */
 type UnreachableSource = UpdateLine | 'unknown' | 'other';
 
 function unreachableSource(errorText: string): UnreachableSource {
   const source = repoInError(errorText);
-  return source ? lineOf(source) || 'other' : 'unknown';
+  return source ? lineOf(source) || 'other' : rememberedLine() ?? 'unknown';
+}
+
+function rememberedLine(): UpdateLine | null {
+  try {
+    const saved = localStorage.getItem(LINE_KEY);
+    return isLine(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 记下这次认出的安装线路;不是本扩展的线路时清掉旧的。 */
+function rememberLine(line: UpdateLine | ''): void {
+  try {
+    if (line) localStorage.setItem(LINE_KEY, line);
+    else localStorage.removeItem(LINE_KEY);
+  } catch {
+    /* 只影响酒馆没查成时先读哪条线路 */
+  }
 }
 
 /**
@@ -361,7 +406,7 @@ function rememberedUnreachable(): UnreachableSource | null {
     if (!saved || saved.version !== PLUGIN_VERSION || typeof saved.at !== 'number') return null;
     if (Date.now() - saved.at < 0 || Date.now() - saved.at >= HOST_RETRY_INTERVAL_MS) return null;
     const { source } = saved;
-    return source === 'github' || source === 'gitee' || source === 'unknown' || source === 'other' ? source : null;
+    return isLine(source) || source === 'unknown' || source === 'other' ? source : null;
   } catch {
     return null;
   }
@@ -376,7 +421,7 @@ function rememberUnreachable(source: UnreachableSource): void {
   }
 }
 
-/** 酒馆连上了安装来源(检查成功、更新或改用线路装好了):之后的自动检查照常让它去查。 */
+/** 酒馆连上了安装来源(检查成功、更新或换线路装好了):之后的自动检查照常让它去查。 */
 function forgetUnreachable(): void {
   if (!onTauriTavern()) return;
   try {
@@ -386,18 +431,27 @@ function forgetUnreachable(): void {
   }
 }
 
+/** 几条线路里版本最新的那条,一样新时取排在前面的;都读不到时返回 null。 */
+async function newestLine(lines: readonly UpdateLine[]): Promise<UpdateLine | null> {
+  const found = await Promise.all(lines.map(async line => ({ line, version: await lineVersion(line) })));
+  let best: (typeof found)[number] | null = null;
+  for (const item of found) if (item.version && (!best || isNewerVersion(item.version, best.version))) best = item;
+  return best?.line ?? null;
+}
+
 /**
- * 酒馆没查成(git fetch 失败或超时)时,由浏览器读另一条线路上的版本号。安装来源是本扩展的仓库、或报错里认不出时
- * (按 GitHub 算)才查;其他仓库没有另一条线路,算没查成。
+ * 酒馆没查成(git fetch 失败或超时)时,由浏览器读另外几条线路上的版本号,取最新的一条:某条线路可能还没跟上最新版。
+ * 安装来源是本扩展的仓库、或认不出时(按 GitHub 算)才查;其他仓库没有别的线路,算没查成。
  */
 async function checkViaMirror(source: UnreachableSource): Promise<UpdateCheckResult> {
   if (source === 'other') return 'failed';
   const line = source === 'unknown' ? 'github' : source;
-  const target = otherLine(line);
+  const target = (await newestLine(FALLBACK[line])) ?? FALLBACK[line][0];
   const release = await readRelease(releaseSources({ host: line, repo: OFFICIAL_REPOS[line] }, 'main', target));
   if (!release?.version) return 'failed';
   updateState.line = source === 'unknown' ? '' : line;
   updateState.sourceUnreachable = true;
+  updateState.mirror = target;
   if (!isNewerVersion(release.version, PLUGIN_VERSION)) return noUpdate('up-to-date');
   updateState.available = true;
   updateState.unsupportedReason = '';
@@ -435,6 +489,7 @@ async function runCheck(force: boolean): Promise<UpdateCheckResult> {
     if (UPSTREAM_REPO.test(remote)) return noUpdate('unsupported', 'upstream');
     const source = repoOf(remote);
     updateState.line = lineOf(source);
+    rememberLine(updateState.line);
     updateState.sourceUnreachable = false;
     if (info.isUpToDate !== false) return noUpdate('up-to-date');
     updateState.available = true;
@@ -464,14 +519,15 @@ let lastCheck: UpdateCheckResult | null = null;
 function recentCheck(): UpdateCheckResult | null {
   try {
     const saved = JSON.parse(localStorage.getItem(LAST_CHECK_KEY) ?? 'null') as {
-      at?: unknown; result?: unknown; version?: unknown; reason?: unknown; line?: unknown; unreachable?: unknown;
+      at?: unknown; result?: unknown; version?: unknown; reason?: unknown; line?: unknown; unreachable?: unknown; mirror?: unknown;
     } | null;
     if (!saved || saved.version !== PLUGIN_VERSION || typeof saved.at !== 'number') return null;
     if (Date.now() - saved.at < 0 || Date.now() - saved.at >= UPDATE_CHECK_INTERVAL_MS) return null;
     const reason = saved.reason === 'manual' || saved.reason === 'upstream' || saved.reason === 'missing' ? saved.reason : null;
     if (saved.result !== 'up-to-date' && !(saved.result === 'unsupported' && reason)) return null;
-    updateState.line = saved.line === 'github' || saved.line === 'gitee' ? saved.line : '';
+    updateState.line = isLine(saved.line) ? saved.line : '';
     updateState.sourceUnreachable = saved.unreachable === true;
+    updateState.mirror = isLine(saved.mirror) ? saved.mirror : '';
     return saved.result === 'up-to-date' ? noUpdate('up-to-date') : noUpdate('unsupported', reason ?? '');
   } catch {
     return null;
@@ -482,8 +538,8 @@ function rememberCheck(result: UpdateCheckResult): void {
   try {
     // 有新版本或没查成时不记:下次刷新还要查,才能弹出更新窗口、或在网络恢复后查到
     if (result === 'up-to-date' || result === 'unsupported') {
-      const { unsupportedReason: reason, line, sourceUnreachable: unreachable } = updateState;
-      localStorage.setItem(LAST_CHECK_KEY, JSON.stringify({ at: Date.now(), result, reason, line, unreachable, version: PLUGIN_VERSION }));
+      const { unsupportedReason: reason, line, sourceUnreachable: unreachable, mirror } = updateState;
+      localStorage.setItem(LAST_CHECK_KEY, JSON.stringify({ at: Date.now(), result, reason, line, unreachable, mirror, version: PLUGIN_VERSION }));
     } else {
       localStorage.removeItem(LAST_CHECK_KEY);
     }
@@ -541,7 +597,7 @@ export async function checkUpdateNow(): Promise<UpdateCheckResult> {
     return result;
   }
   if (result === 'failed') {
-    toast('检查更新失败：酒馆服务器可能连不上安装来源，浏览器也没读到另一条线路上的版本信息，可以稍后再试。', 'error');
+    toast('检查更新失败：酒馆服务器可能连不上安装来源，浏览器也没读到别的线路上的版本信息，可以稍后再试。', 'error');
     return result;
   }
   closeUpdateDialog();
@@ -555,7 +611,7 @@ function updateFailure(status: number): string {
   if (status === 403) return '本扩展装在所有用户共用的目录里，只有管理员账号能更新。';
   if (status === 404) return '没有找到本扩展的安装目录，可以在酒馆的「管理扩展」里更新或重新安装。';
   const { line } = updateState;
-  if (line) return spaced(`酒馆没能拉取新版本：可能是服务器连不上${LINE_LABEL[line]}，或扩展目录里的文件被改动过。可以点「改从${LINE_LABEL[otherLine(line)]}安装」重新安装，或稍后再试。`);
+  if (line) return spaced(`酒馆没能拉取新版本：可能是服务器连不上${LINE_LABEL[line]}，或扩展目录里的文件被改动过。可以点「改从${LINE_LABEL[defaultSwitchTarget()]}安装」重新安装，或稍后再试。`);
   return '酒馆没能拉取新版本：可能是服务器连不上安装来源，或扩展目录里的文件被改动过。可以稍后再试，或在酒馆的「管理扩展」里更新；仍然失败时，删除后重新安装。';
 }
 
@@ -579,6 +635,7 @@ function reloadAfter(switchedTo?: UpdateLine): void {
     localStorage.setItem(UPDATED_FROM_KEY, PLUGIN_VERSION);
     if (switchedTo) {
       localStorage.setItem(SWITCHED_TO_KEY, switchedTo);
+      localStorage.setItem(LINE_KEY, switchedTo);
       // 上次检查记下的线路已经不对了
       localStorage.removeItem(LAST_CHECK_KEY);
     }
@@ -608,7 +665,7 @@ export async function performUpdate(): Promise<'updated' | 'up-to-date'> {
       throw new Error('连不上酒馆服务器，请确认酒馆还在运行后再试。');
     }
     if (!resp.ok) {
-      // 拉取失败(连不上安装来源或文件被改动过)时,改从另一条线路重新安装多半能装上
+      // 拉取失败(连不上安装来源或文件被改动过)时,换一条线路重新安装多半能装上
       updateState.offerSwitch = resp.status >= 500 && updateState.line !== '';
       throw new Error(updateFailure(resp.status));
     }
@@ -626,12 +683,12 @@ export async function performUpdate(): Promise<'updated' | 'up-to-date'> {
   }
 }
 
-/** 改用线路时已删除、还没装上的那份安装;再次改用时不再删除,直接安装。 */
+/** 换线路时已删除、还没装上的那份安装;再次安装时不再删除。 */
 let removedInstall: Install | null = null;
 
-/** 浏览器从这条线路本身(GitHub 原始文件或码云接口,不含 jsDelivr)读到的版本号;读不到时为空串。 */
+/** 浏览器从这条线路自己的文件(不含 jsDelivr)读到的版本号;读不到时为空串。 */
 async function lineVersion(line: UpdateLine): Promise<string> {
-  const [first] = releaseSources({ host: line, repo: OFFICIAL_REPOS[line] }, 'main');
+  const [first] = repoSources({ host: line, repo: OFFICIAL_REPOS[line] }, 'main');
   return first ? manifestVersion(await readFile(first, 'manifest.json')) : '';
 }
 
@@ -647,7 +704,7 @@ async function removeInstall(install: Install, target: UpdateLine): Promise<void
   } catch {
     throw new Error('连不上酒馆服务器，没有改动现有的安装。请确认酒馆还在运行后再试。');
   }
-  if (resp.status === 403) throw new Error('本扩展装在所有用户共用的目录里，只有管理员账号能改用线路。');
+  if (resp.status === 403) throw new Error('本扩展装在所有用户共用的目录里，只有管理员账号能换线路。');
   if (!resp.ok) throw new Error(`酒馆没能删除现有的安装目录（HTTP ${resp.status}）。可以稍后再试，或在酒馆的「管理扩展」里删除棱镜宝书后，用「安装扩展」填 ${LINE_URL[target]} 重新安装。`);
 }
 
@@ -663,11 +720,11 @@ async function installFrom(target: UpdateLine, install: Install): Promise<void> 
   }
   if (resp.ok) return;
   if (resp.status === 409) throw new Error(`酒馆的扩展目录里已经有同名文件夹，可能刚才已经装好了。请刷新页面，看看版本号；没有棱镜宝书时，在「管理扩展」里查看后，用 ${LINE_URL[target]} 重新安装。`);
-  throw new Error(spaced(`旧版本已删除，但酒馆没能从${label}下载新版本（多半是服务器连不上${label}）。可以点「重新安装」再试，或改从${LINE_LABEL[otherLine(target)]}安装。`) + manualInstallHint(target));
+  throw new Error(spaced(`旧版本已删除，但酒馆没能从${label}下载新版本（多半是服务器连不上${label}）。可以点「重新安装」再试，或在上面换一条线路。`) + manualInstallHint(target));
 }
 
 /**
- * 改用另一条线路:浏览器先确认读得到那条线路上的版本号、且不比当前旧,再请酒馆删除安装目录,从那条线路的地址重新安装,
+ * 换线路:浏览器先确认读得到那条线路上的版本号、且不比当前旧,再请酒馆删除安装目录,从那条线路的地址重新安装,
  * 成功后过 RELOAD_DELAY_MS 自动刷新酒馆。删除后没装上时记下(updateState.reinstallPending),再调用时直接安装(可以换线路)。
  * 失败时抛错,原因同时写进 updateState.error。
  */
@@ -709,8 +766,8 @@ function localReadmeUrl(): string {
 }
 
 /**
- * 插件内更新或改用线路并自动刷新后调用(启动时):从本机新装好的 README 读出比旧版本新的「X.Y.Z 的改动」,
- * 弹出「更新完成」窗口;没有新内容或读不到时只提示一句。改用了线路时另提示一句。读的是本机文件,不依赖外网。
+ * 插件内更新或换线路并自动刷新后调用(启动时):从本机新装好的 README 读出比旧版本新的「X.Y.Z 的改动」,
+ * 弹出「更新完成」窗口;没有新内容或读不到时只提示一句。换了线路时另提示一句。读的是本机文件,不依赖外网。
  */
 export async function announceUpdated(): Promise<void> {
   let from: string | null;
@@ -723,7 +780,7 @@ export async function announceUpdated(): Promise<void> {
   } catch {
     return;
   }
-  const line = switchedTo === 'github' || switchedTo === 'gitee' ? switchedTo : null;
+  const line = isLine(switchedTo) ? switchedTo : null;
   if (line) toast(spaced(`已改用${LINE_LABEL[line]}线路，之后从${LINE_LABEL[line]}检查和安装更新。`), 'success');
   if (from === null) return;
   const notes = from !== PLUGIN_VERSION ? parseUpdateNotes(await fetchText(localReadmeUrl(), false), from) : [];
@@ -761,12 +818,18 @@ export function closeUpdateDialog(): void {
   if (!updateState.updating) updateState.dialogOpen = false;
 }
 
-/** 默认改用的线路:当前线路以外的那条;认不出安装来源时按从 GitHub 安装算,改用码云。 */
+/** 默认改用的线路:酒馆连不上安装来源时是浏览器刚读到最新版的那条,平时是 FALLBACK 里的第一条;认不出安装来源时按从 GitHub 安装算。 */
 export function defaultSwitchTarget(): UpdateLine {
-  return otherLine(updateState.line || 'github');
+  const { line, mirror, sourceUnreachable } = updateState;
+  return (sourceUnreachable && mirror) || FALLBACK[line || 'github'][0];
 }
 
-/** 打开「改用另一条线路」窗口(关掉更新窗口);旧安装已删除、还没装上时沿用上次的线路。 */
+/** 可以换用的线路:除了正在用的那条;旧安装已删除、还没装上时三条都行。 */
+export function switchChoices(): UpdateLine[] {
+  return LINES.filter(line => updateState.reinstallPending || line !== updateState.line);
+}
+
+/** 打开「更换线路」窗口(关掉更新窗口);旧安装已删除、还没装上时沿用上次的线路。 */
 export function openSwitchDialog(target: UpdateLine = defaultSwitchTarget()): void {
   if (updateState.updating) return;
   if (!updateState.reinstallPending) {
@@ -777,7 +840,7 @@ export function openSwitchDialog(target: UpdateLine = defaultSwitchTarget()): vo
   updateState.switchDialogOpen = true;
 }
 
-/** 关闭「改用另一条线路」窗口;正在安装,或旧安装已删除、还没装上时不关。 */
+/** 关闭「更换线路」窗口;正在安装,或旧安装已删除、还没装上时不关。 */
 export function closeSwitchDialog(): void {
   if (!updateState.updating && !updateState.reinstallPending) updateState.switchDialogOpen = false;
 }

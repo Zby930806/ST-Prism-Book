@@ -8,7 +8,7 @@ import './settings.css';
 import InfoTip from '@/components/InfoTip.vue';
 import PageHeader from '@/components/PageHeader.vue';
 import { API_KEY_STORAGE_NOTE, apiSettings } from '@/api/settings';
-import { checkUpdateNow, defaultSwitchTarget, INTERNAL_UPDATE_NOTICE, LINE_LABEL, openSwitchDialog, openUpdateDialog, spaced, updateState } from '@/memory/update';
+import { checkUpdateNow, INTERNAL_UPDATE_NOTICE, LINE_LABEL, openSwitchDialog, openUpdateDialog, updateState } from '@/memory/update';
 import { computed, ref, useId } from 'vue';
 import ApiChannelsCard from './cards/ApiChannelsCard.vue';
 import OtherApiCard from './cards/OtherApiCard.vue';
@@ -33,13 +33,12 @@ const MASTER_TIP = '停用后不再摘要和注入，也不再隐藏新的楼层
 
 /* —— 版本与更新：有新版本时「更新」打开更新窗口（App 上的 UpdateDialog）；没有时可以手动检查一次（checkUpdateNow，结果用提示告知） —— */
 
-/* 更新线路：安装来源是本扩展的 GitHub 仓库或码云镜像（或酒馆连不上安装来源）时显示，可以改用另一条 */
+/* 更新线路：安装来源是本扩展的某条线路（或酒馆连不上安装来源）时显示，可以更换 */
 const lineText = computed(() => {
   const { line, sourceUnreachable } = updateState;
   if (!line) return '酒馆连不上安装来源';
   return `更新线路：${LINE_LABEL[line]}${sourceUnreachable ? '（酒馆连不上）' : ''}`;
 });
-const switchButton = computed(() => spaced(`改用${LINE_LABEL[defaultSwitchTarget()]}`));
 
 /* 设置目录：只在页内跳转，不改配置。 */
 const settingsRoot = ref<HTMLElement | null>(null);
@@ -171,7 +170,7 @@ function goToSettingsGroup(id: string) {
         <span>v{{ updateState.current || '—' }}<InfoTip label="怎么更新" :text="INTERNAL_UPDATE_NOTICE" /></span>
         <template v-if="updateState.line || updateState.sourceUnreachable">
           <span>{{ lineText }}</span>
-          <button class="bbs-btn bbs-btn-sm" type="button" :disabled="updateState.updating" @click="openSwitchDialog()">{{ switchButton }}</button>
+          <button class="bbs-btn bbs-btn-sm" type="button" :disabled="updateState.updating" @click="openSwitchDialog()">更换线路…</button>
         </template>
         <span>原作：柏柏（ST-BaiBai-Book）</span>
       </p>

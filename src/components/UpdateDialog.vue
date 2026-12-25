@@ -2,11 +2,12 @@
 /**
  * 更新窗口：有新版本时显示版本号和更新说明，「立即更新」后由酒馆拉取新版本并自动刷新页面；
  * 刷新后再用「更新完成」窗口列出这次更新的内容（读本机 README，见 update.ts 的 announceUpdated）。
- * 酒馆连不上安装来源时，改由「改用线路」窗口从另一条线路（GitHub 或码云）重新安装；
+ * 酒馆连不上安装来源时，改由「更换线路」窗口从别的线路（GitHub、码云、GitLab）重新安装；
  * 网络恢复后点「重新检查」，让酒馆再连一次安装来源，连上了就能照常更新。
  * 挂在 App 上，打开宝书时自动弹出一次（见 update.ts 的 showUpdateDialogOnce），设置页的「更新」也打开它。
  */
 import ModalShell from '@/components/ModalShell.vue';
+import SegmentedControl from '@/components/SegmentedControl.vue';
 import UpdateNotes from '@/components/UpdateNotes.vue';
 import {
   checkUpdateNow,
@@ -17,17 +18,17 @@ import {
   LINE_LABEL,
   LINE_URL,
   openSwitchDialog,
-  otherLine,
   performUpdate,
+  siteLabel,
   spaced,
+  switchChoices,
   switchLine,
   updateState,
-  type UpdateLine,
 } from '@/memory/update';
 import { toast } from '@/st/toast';
 import { computed } from 'vue';
 
-/* 更新窗口：酒馆连不上安装来源时的说明和「改从…安装」按钮（认不出安装来源时说「安装来源」，改用码云） */
+/* 更新窗口：酒馆连不上安装来源时的说明和「改从…安装」按钮（认不出安装来源时说「安装来源」） */
 const text = computed(() => {
   const target = LINE_LABEL[defaultSwitchTarget()];
   const source = updateState.line ? LINE_LABEL[updateState.line] : '安装来源';
@@ -35,18 +36,17 @@ const text = computed(() => {
     switchButton: spaced(`改从${target}安装…`),
     unreachable: spaced(`酒馆服务器连不上${source}，可以改从${target}安装，内容相同，聊天和设置不受影响。`),
     stillUnreachable: spaced(`酒馆服务器还是连不上${source}，可以改从${target}安装。`),
-    changelog: spaced(`在${updateState.changelogUrl.includes('gitee.com') ? '码云' : 'GitHub'}上查看更新记录`),
+    changelog: spaced(`在${siteLabel(updateState.changelogUrl)}上查看更新记录`),
   };
 });
 
-/* 改用线路窗口：要改用的线路，和旧安装删除后没装上时可以换的另一条 */
+/* 更换线路窗口：除了正在用的那条都可以选；旧安装删除后没装上时三条都行 */
 const switching = computed(() => {
   const target = LINE_LABEL[updateState.switchTarget];
   return {
-    title: spaced(`改用${target}线路`),
+    options: switchChoices().map(line => ({ value: line, label: LINE_LABEL[line], disabled: updateState.updating })),
     lead: spaced(`从${target}重新安装棱镜宝书，之后都从这里更新：`),
     confirm: spaced(`改用${target}`),
-    other: spaced(`改从${LINE_LABEL[otherLine(updateState.switchTarget)]}安装`),
   };
 });
 
@@ -69,9 +69,9 @@ async function recheck() {
   if (result === 'available' && updateState.sourceUnreachable) toast(text.value.stillUnreachable, 'warning');
 }
 
-async function switchTo(target: UpdateLine) {
+async function switchNow() {
   try {
-    await switchLine(target);
+    await switchLine(updateState.switchTarget);
     toast('安装完成，正在刷新酒馆…', 'success');
   } catch {
     /* 失败原因已写进 updateState.error，显示在窗口里 */
@@ -118,23 +118,17 @@ async function switchTo(target: UpdateLine) {
     </template>
   </ModalShell>
 
-  <ModalShell :open="updateState.switchDialogOpen" :title="switching.title" tip="GitHub 和码云（国内镜像）内容相同，每次发布同时更新。连不上 GitHub 时用码云。" close-label="取消" @close="closeSwitchDialog">
+  <ModalShell :open="updateState.switchDialogOpen" title="更换线路" tip="GitHub、码云（国内镜像）和 GitLab 内容相同，每次发布同时更新。国内连不上 GitHub 时用码云，码云不通再用 GitLab。" close-label="取消" @close="closeSwitchDialog">
     <div class="bbs-update" aria-live="polite">
+      <SegmentedControl v-model="updateState.switchTarget" :options="switching.options" label="改用哪条线路" block />
       <p class="bbs-update-lead">{{ switching.lead }}</p>
       <p class="bbs-update-url">{{ LINE_URL[updateState.switchTarget] }}</p>
       <p class="bbs-field-hint">会先删除现有的安装目录，再下载最新版本并刷新酒馆。聊天、记忆和设置不受影响。</p>
       <div v-if="updateState.error" class="bbs-callout is-danger" role="alert">{{ updateState.error }}</div>
     </div>
     <template #footer>
-      <button
-        v-if="updateState.reinstallPending"
-        class="bbs-btn"
-        type="button"
-        :disabled="updateState.updating"
-        @click="switchTo(otherLine(updateState.switchTarget))"
-      >{{ switching.other }}</button>
-      <button v-else class="bbs-btn" type="button" :disabled="updateState.updating" @click="closeSwitchDialog">取消</button>
-      <button class="bbs-btn bbs-btn-primary" type="button" :disabled="updateState.updating" @click="switchTo(updateState.switchTarget)">
+      <button v-if="!updateState.reinstallPending" class="bbs-btn" type="button" :disabled="updateState.updating" @click="closeSwitchDialog">取消</button>
+      <button class="bbs-btn bbs-btn-primary" type="button" :disabled="updateState.updating" @click="switchNow">
         {{ updateState.updating ? '安装中…' : updateState.reinstallPending ? '重新安装' : switching.confirm }}
       </button>
     </template>
@@ -156,4 +150,5 @@ async function switchTo(target: UpdateLine) {
 .bbs-update-lead { margin: 0; font-size: 14px; line-height: 1.75; color: var(--bbs-ink); }
 .bbs-update-url { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--bbs-tint); color: var(--bbs-ink); font: 12.5px/1.6 var(--bbs-font-mono); overflow-wrap: anywhere; user-select: all; }
 .bbs-update .bbs-field-hint { margin: 0; }
+.bbs-update a { color: var(--bbs-accent); }
 </style>
