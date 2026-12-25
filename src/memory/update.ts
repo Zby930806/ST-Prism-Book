@@ -24,7 +24,7 @@ export const INTERNAL_UPDATE_NOTICE = '有新版本时，打开宝书会弹出�
 
 /** 更新线路:本扩展在三个网站上的仓库,内容相同,每次发布同时推送。用户名各不相同。 */
 export type UpdateLine = 'github' | 'gitee' | 'gitlab';
-const OFFICIAL_REPOS: Record<UpdateLine, string> = { github: 'Zby930806/ST-Prism-Book', gitee: 'ljbs1106/ST-Prism-Book', gitlab: 'zsc19940203/ST-Prism-Book' };
+const OFFICIAL_REPOS: Record<UpdateLine, string> = { github: 'Zby930806/ST-Prism-Book', gitee: 'ljbs1106/ST-Prism-Book', gitlab: 'prismfox/ST-Prism-Book' };
 const LINE_HOST: Record<UpdateLine, string> = { github: 'github.com', gitee: 'gitee.com', gitlab: 'gitlab.com' };
 export const LINE_LABEL: Record<UpdateLine, string> = { github: 'GitHub', gitee: '码云', gitlab: 'GitLab' };
 export const LINES: readonly UpdateLine[] = ['github', 'gitee', 'gitlab'];

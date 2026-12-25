@@ -7,7 +7,7 @@ vi.mock('@/st/toast', () => ({ toast: vi.fn() }));
 const HEADERS = { 'Content-Type': 'application/json', 'X-CSRF-Token': 'token' };
 const REPO_URL = 'https://github.com/Zby930806/ST-Prism-Book.git';
 const GITEE_URL = 'https://gitee.com/ljbs1106/ST-Prism-Book';
-const GITLAB_URL = 'https://gitlab.com/zsc19940203/ST-Prism-Book';
+const GITLAB_URL = 'https://gitlab.com/prismfox/ST-Prism-Book';
 /** 浏览器从 GitLab 读文件走的接口 */
 const GITLAB_API = `https://gitlab.com/api/v4/projects/${encodeURIComponent(new URL(GITLAB_URL).pathname.slice(1))}/repository/files/`;
 const README = `# 棱镜宝书

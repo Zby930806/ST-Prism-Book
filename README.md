@@ -21,7 +21,7 @@ SillyTavern 的长期记忆扩展。基于柏柏的 [ST-BaiBai-Book](https://git
 
 多了一条安装和更新线路：GitLab。提示词、请求和记录方式没有改，旧聊天不需要重新摘要。
 
-- 本扩展在 GitLab（gitlab.com/zsc19940203/ST-Prism-Book）也有一份，和 GitHub、码云内容相同，每次发布同时更新。
+- 本扩展在 GitLab（gitlab.com/prismfox/ST-Prism-Book）也有一份，和 GitHub、码云内容相同，每次发布同时更新。
 - 设置页最下面的「改用码云」「改用 GitHub」改成「更换线路…」，在窗口里选要用的线路。
 - 酒馆连不上安装来源时，宝书把另外两条线路都查一遍，推荐其中版本最新的一条。
 - 网站要求登录或请求超时，报错里看不出安装来源时，按上次认出的线路算，不再一律当成 GitHub。
@@ -356,7 +356,7 @@ https://gitee.com/ljbs1106/ST-Prism-Book
 GitLab：
 
 ```text
-https://gitlab.com/zsc19940203/ST-Prism-Book
+https://gitlab.com/prismfox/ST-Prism-Book
 ```
 
 GitHub：
