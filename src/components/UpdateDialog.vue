@@ -40,17 +40,27 @@ const text = computed(() => {
   };
 });
 
-/* 更换线路窗口：除了正在用的那条都可以选；旧安装删除后没装上时三条都行 */
+/* 更换线路窗口：除了正在用的那条都可以选；旧安装删除后没装上时三条都行。
+   从旧地址安装的，默认选同一条线路，换到它的新地址 */
 const switching = computed(() => {
-  const target = LINE_LABEL[updateState.switchTarget];
+  const { switchTarget, line, oldAddress } = updateState;
+  const target = LINE_LABEL[switchTarget];
+  const moved = oldAddress && switchTarget === line;
   return {
-    options: switchChoices().map(line => ({ value: line, label: LINE_LABEL[line], disabled: updateState.updating })),
-    lead: spaced(`从${target}重新安装棱镜宝书，之后都从这里更新：`),
-    confirm: spaced(`改用${target}`),
+    title: oldAddress ? '安装地址换了' : '更换线路',
+    cancel: oldAddress ? '以后再说' : '取消',
+    options: switchChoices().map(value => ({ value, label: LINE_LABEL[value], disabled: updateState.updating })),
+    lead: spaced(moved ? `${target}的地址换了，从新地址重新安装一次，之后都从这里更新：` : `从${target}重新安装棱镜宝书，之后都从这里更新：`),
+    confirm: moved ? '重新安装' : spaced(`改用${target}`),
   };
 });
 
 async function update() {
+  // 从旧地址安装的不再从那里拉取，改从新地址重新安装
+  if (updateState.oldAddress) {
+    openSwitchDialog();
+    return;
+  }
   try {
     const result = await performUpdate();
     if (result === 'updated') toast('更新完成，正在刷新酒馆…', 'success');
@@ -118,7 +128,7 @@ async function switchNow() {
     </template>
   </ModalShell>
 
-  <ModalShell :open="updateState.switchDialogOpen" title="更换线路" tip="GitHub、码云（国内镜像）和 GitLab 内容相同，每次发布同时更新。国内连不上 GitHub 时用码云，码云不通再用 GitLab。" close-label="取消" @close="closeSwitchDialog">
+  <ModalShell :open="updateState.switchDialogOpen" :title="switching.title" tip="GitHub、码云（国内镜像）和 GitLab 内容相同，每次发布同时更新。国内连不上 GitHub 时用码云，码云不通再用 GitLab。" :close-label="switching.cancel" @close="closeSwitchDialog">
     <div class="bbs-update" aria-live="polite">
       <SegmentedControl v-model="updateState.switchTarget" :options="switching.options" label="改用哪条线路" block />
       <p class="bbs-update-lead">{{ switching.lead }}</p>
@@ -127,7 +137,7 @@ async function switchNow() {
       <div v-if="updateState.error" class="bbs-callout is-danger" role="alert">{{ updateState.error }}</div>
     </div>
     <template #footer>
-      <button v-if="!updateState.reinstallPending" class="bbs-btn" type="button" :disabled="updateState.updating" @click="closeSwitchDialog">取消</button>
+      <button v-if="!updateState.reinstallPending" class="bbs-btn" type="button" :disabled="updateState.updating" @click="closeSwitchDialog">{{ switching.cancel }}</button>
       <button class="bbs-btn bbs-btn-primary" type="button" :disabled="updateState.updating" @click="switchNow">
         {{ updateState.updating ? '安装中…' : updateState.reinstallPending ? '重新安装' : switching.confirm }}
       </button>

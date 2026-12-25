@@ -12,6 +12,8 @@
  *   刷新后从本机新装好的 README 读出这次的更新内容弹出来,不依赖外网。
  * - 线路:本扩展在 GitHub、码云(国内镜像)和 GitLab 各有一份,内容相同。换线路时,先请酒馆删除安装目录,
  *   再从那条线路的地址重新安装(/api/extensions/install,即 git clone),之后检查和更新都走那条线路。
+ * - 旧地址:仓库改过名时,从旧地址安装的仍算那条线路,打开宝书时提醒从新地址重新安装一次;有没有新版本只看新地址,
+ *   也不再让酒馆从旧地址拉取(见 FORMER_REPOS)。
  * 安装来源是原版柏宝书仓库时不提示、不更新,以免把本扩展换成原版;不是用仓库地址安装的(手动复制)无法在插件内更新。
  */
 import { reactive } from 'vue';
@@ -22,9 +24,14 @@ import { PLUGIN_VERSION, versionedAssetUrl } from '@/version';
 
 export const INTERNAL_UPDATE_NOTICE = '有新版本时，打开宝书会弹出更新窗口，更新完成后自动刷新酒馆；也可以在酒馆的「管理扩展」里更新。GitHub、码云（国内镜像）和 GitLab 内容相同，连不上时换一条线路。只从这三处更新，不会装上原版柏宝书的更新。';
 
-/** 更新线路:本扩展在三个网站上的仓库,内容相同,每次发布同时推送。用户名各不相同。 */
+/** 更新线路:本扩展在三个网站上的仓库,内容相同,每次发布同时推送。 */
 export type UpdateLine = 'github' | 'gitee' | 'gitlab';
-const OFFICIAL_REPOS: Record<UpdateLine, string> = { github: 'Zby930806/ST-Prism-Book', gitee: 'ljbs1106/ST-Prism-Book', gitlab: 'prismfox/ST-Prism-Book' };
+const OFFICIAL_REPOS: Record<UpdateLine, string> = { github: 'prismfox/ST-Prism-Book', gitee: 'ljbs1106/ST-Prism-Book', gitlab: 'prismfox/ST-Prism-Book' };
+/**
+ * 仓库改名前的旧地址。网站会把旧地址转到新地址,但旧用户名空出来以后别人可以注册,再建一个同名仓库,
+ * 旧地址就指到那里去了。所以旧地址只用来认出从那里安装的用户,不从那里读版本号,也不让酒馆从那里更新。
+ */
+const FORMER_REPOS: Partial<Record<UpdateLine, string>> = { github: 'Zby930806/ST-Prism-Book' };
 const LINE_HOST: Record<UpdateLine, string> = { github: 'github.com', gitee: 'gitee.com', gitlab: 'gitlab.com' };
 export const LINE_LABEL: Record<UpdateLine, string> = { github: 'GitHub', gitee: '码云', gitlab: 'GitLab' };
 export const LINES: readonly UpdateLine[] = ['github', 'gitee', 'gitlab'];
@@ -87,6 +94,8 @@ export const updateState = reactive({
   unsupportedReason: '' as '' | 'manual' | 'upstream' | 'missing',
   /** 安装来源是本扩展的哪条线路;其他仓库或认不出时为空 */
   line: '' as UpdateLine | '',
+  /** 安装来源是这条线路改名前的旧地址,要从新地址重新安装一次 */
+  oldAddress: false,
   /** 上次检查时酒馆连不上安装来源,结论是浏览器从别的线路(mirror)读到的;这时有新版本只能改从那条线路安装 */
   sourceUnreachable: false,
   mirror: '' as UpdateLine | '',
@@ -120,6 +129,8 @@ export const UPDATE_CHECK_INTERVAL_MS = 3 * 60 * 60_000;
 /** TT 酒馆上次没连上安装来源的时间和来源:这段时间内自动检查不再让它去连(见 rememberedUnreachable)。 */
 const HOST_UNREACHABLE_KEY = 'bbs.update.hostUnreachable';
 export const HOST_RETRY_INTERVAL_MS = 24 * 60 * 60_000;
+/** 自动提醒过「安装地址换了」的版本号:每个版本只自动提醒一次,设置页一直写着「旧地址」。 */
+const OLD_ADDRESS_ASKED_KEY = 'bbs.update.oldAddressAsked';
 
 /** 原有数字版本按段比较。候选版的序号不算第四段，正式版高于同版本候选版。 */
 export function isNewerVersion(a: string, b: string): boolean {
@@ -181,9 +192,14 @@ export function repoOf(remoteUrl: string): RepoRef | null {
   return m && host ? { host, repo: `${m[2]}/${m[3]}` } : null;
 }
 
-/** 仓库是本扩展的哪条线路;其他仓库返回空串。 */
+/** 仓库是不是本扩展改名前的旧地址。 */
+export function isFormerRepo(source: RepoRef | null): boolean {
+  return !!source && source.repo.toLowerCase() === FORMER_REPOS[source.host]?.toLowerCase();
+}
+
+/** 仓库是本扩展的哪条线路(旧地址也算);其他仓库返回空串。 */
 export function lineOf(source: RepoRef | null): UpdateLine | '' {
-  return source && source.repo.toLowerCase() === OFFICIAL_REPOS[source.host].toLowerCase() ? source.host : '';
+  return source && (source.repo.toLowerCase() === OFFICIAL_REPOS[source.host].toLowerCase() || isFormerRepo(source)) ? source.host : '';
 }
 
 /**
@@ -450,6 +466,7 @@ async function checkViaMirror(source: UnreachableSource): Promise<UpdateCheckRes
   const release = await readRelease(releaseSources({ host: line, repo: OFFICIAL_REPOS[line] }, 'main', target));
   if (!release?.version) return 'failed';
   updateState.line = source === 'unknown' ? '' : line;
+  updateState.oldAddress = false; // 反正要换到别的线路
   updateState.sourceUnreachable = true;
   updateState.mirror = target;
   if (!isNewerVersion(release.version, PLUGIN_VERSION)) return noUpdate('up-to-date');
@@ -488,22 +505,29 @@ async function runCheck(force: boolean): Promise<UpdateCheckResult> {
     if (!info.currentCommitHash || !remote) return noUpdate('unsupported', 'manual');
     if (UPSTREAM_REPO.test(remote)) return noUpdate('unsupported', 'upstream');
     const source = repoOf(remote);
-    updateState.line = lineOf(source);
-    rememberLine(updateState.line);
+    const line = lineOf(source);
+    const oldAddress = isFormerRepo(source);
+    updateState.line = line;
+    updateState.oldAddress = oldAddress;
+    rememberLine(line);
     updateState.sourceUnreachable = false;
     if (info.isUpToDate !== false) return noUpdate('up-to-date');
-    updateState.available = true;
+    // 从旧地址安装的,旧地址上多了提交不算数:读到新地址的版本号,确实更新才算有新版本(都读不到时照样提示,反正从新地址装)
+    if (!oldAddress) updateState.available = true;
     updateState.unsupportedReason = '';
     const branch = String(info.currentBranchName || 'main');
-    updateState.changelogUrl = source ? changelogUrlOf(source, branch) : '';
+    updateState.changelogUrl = source ? changelogUrlOf(line ? { host: line, repo: OFFICIAL_REPOS[line] } : source, branch) : '';
     if (source) {
       updateState.notesLoading = true;
       try {
-        applyRelease(await readRelease(releaseSources(source, branch)));
+        const release = await readRelease(releaseSources(source, branch));
+        if (oldAddress && release?.version && !isNewerVersion(release.version, PLUGIN_VERSION)) return noUpdate('up-to-date');
+        applyRelease(release);
       } finally {
         updateState.notesLoading = false;
       }
     }
+    updateState.available = true;
     return 'available';
   } catch {
     return 'failed';
@@ -519,13 +543,14 @@ let lastCheck: UpdateCheckResult | null = null;
 function recentCheck(): UpdateCheckResult | null {
   try {
     const saved = JSON.parse(localStorage.getItem(LAST_CHECK_KEY) ?? 'null') as {
-      at?: unknown; result?: unknown; version?: unknown; reason?: unknown; line?: unknown; unreachable?: unknown; mirror?: unknown;
+      at?: unknown; result?: unknown; version?: unknown; reason?: unknown; line?: unknown; oldAddress?: unknown; unreachable?: unknown; mirror?: unknown;
     } | null;
     if (!saved || saved.version !== PLUGIN_VERSION || typeof saved.at !== 'number') return null;
     if (Date.now() - saved.at < 0 || Date.now() - saved.at >= UPDATE_CHECK_INTERVAL_MS) return null;
     const reason = saved.reason === 'manual' || saved.reason === 'upstream' || saved.reason === 'missing' ? saved.reason : null;
     if (saved.result !== 'up-to-date' && !(saved.result === 'unsupported' && reason)) return null;
     updateState.line = isLine(saved.line) ? saved.line : '';
+    updateState.oldAddress = saved.oldAddress === true;
     updateState.sourceUnreachable = saved.unreachable === true;
     updateState.mirror = isLine(saved.mirror) ? saved.mirror : '';
     return saved.result === 'up-to-date' ? noUpdate('up-to-date') : noUpdate('unsupported', reason ?? '');
@@ -538,8 +563,8 @@ function rememberCheck(result: UpdateCheckResult): void {
   try {
     // 有新版本或没查成时不记:下次刷新还要查,才能弹出更新窗口、或在网络恢复后查到
     if (result === 'up-to-date' || result === 'unsupported') {
-      const { unsupportedReason: reason, line, sourceUnreachable: unreachable, mirror } = updateState;
-      localStorage.setItem(LAST_CHECK_KEY, JSON.stringify({ at: Date.now(), result, reason, line, unreachable, mirror, version: PLUGIN_VERSION }));
+      const { unsupportedReason: reason, line, oldAddress, sourceUnreachable: unreachable, mirror } = updateState;
+      localStorage.setItem(LAST_CHECK_KEY, JSON.stringify({ at: Date.now(), result, reason, line, oldAddress, unreachable, mirror, version: PLUGIN_VERSION }));
     } else {
       localStorage.removeItem(LAST_CHECK_KEY);
     }
@@ -739,10 +764,11 @@ export async function switchLine(target: UpdateLine): Promise<void> {
     if (!install) {
       install = await requireInstall();
       const label = LINE_LABEL[target];
-      // 浏览器都读不到时,酒馆多半也连不上;先不动现有的安装
+      // 浏览器都读不到时,酒馆多半也连不上;先不动现有的安装。从旧地址换到同一个网站的新地址时除外:酒馆刚连上过那个网站
       const version = await lineVersion(target);
-      if (!version) throw new Error(spaced(`连不上${label}（浏览器没读到${label}上的版本信息），没有改动现有的安装。请检查网络后再试。`));
-      if (isNewerVersion(PLUGIN_VERSION, version)) throw new Error(spaced(`${label}上还是旧版本 v${version}（当前 v${PLUGIN_VERSION}），没有改动现有的安装，以免装回旧版本。请过一阵再试。`));
+      const hostReached = updateState.oldAddress && target === updateState.line;
+      if (!version && !hostReached) throw new Error(spaced(`连不上${label}（浏览器没读到${label}上的版本信息），没有改动现有的安装。请检查网络后再试。`));
+      if (version && isNewerVersion(PLUGIN_VERSION, version)) throw new Error(spaced(`${label}上还是旧版本 v${version}（当前 v${PLUGIN_VERSION}），没有改动现有的安装，以免装回旧版本。请过一阵再试。`));
       await removeInstall(install, target);
       removedInstall = install;
       updateState.reinstallPending = true;
@@ -800,11 +826,30 @@ export function closeUpdatedDialog(): void {
 
 let autoShown = false;
 
-/** 打开宝书时调用:有新版本就弹出更新窗口。每次打开酒馆最多自动弹一次,点「以后再说」后这次不再弹。 */
+/** 现在有没有要自动弹出的窗口:有新版本;或安装来源是旧地址(「更新完成」窗口开着时先不弹)。 */
+export function hasUpdatePrompt(): boolean {
+  return updateState.available || (updateState.oldAddress && !updateState.updatedDialogOpen);
+}
+
+/**
+ * 打开宝书时调用:有新版本就弹出更新窗口;没有新版本、但安装来源是旧地址时,弹出「更换线路」窗口提醒换到新地址(每个版本只提醒一次)。
+ * 每次打开酒馆最多自动弹一次,点「以后再说」后这次不再弹。
+ */
 export function showUpdateDialogOnce(): void {
-  if (autoShown || !updateState.available) return;
+  if (autoShown || !hasUpdatePrompt()) return;
+  if (updateState.available) {
+    autoShown = true;
+    openUpdateDialog();
+    return;
+  }
+  try {
+    if (localStorage.getItem(OLD_ADDRESS_ASKED_KEY) === PLUGIN_VERSION) return;
+    localStorage.setItem(OLD_ADDRESS_ASKED_KEY, PLUGIN_VERSION);
+  } catch {
+    /* 记不下来时每次打开酒馆提醒一次 */
+  }
   autoShown = true;
-  openUpdateDialog();
+  openSwitchDialog();
 }
 
 export function openUpdateDialog(): void {
@@ -818,15 +863,15 @@ export function closeUpdateDialog(): void {
   if (!updateState.updating) updateState.dialogOpen = false;
 }
 
-/** 默认改用的线路:酒馆连不上安装来源时是浏览器刚读到最新版的那条,平时是 FALLBACK 里的第一条;认不出安装来源时按从 GitHub 安装算。 */
+/** 默认改用的线路:酒馆连不上安装来源时是浏览器刚读到最新版的那条;从旧地址安装的是同一条线路(换到新地址);平时是 FALLBACK 里的第一条。认不出安装来源时按从 GitHub 安装算。 */
 export function defaultSwitchTarget(): UpdateLine {
-  const { line, mirror, sourceUnreachable } = updateState;
-  return (sourceUnreachable && mirror) || FALLBACK[line || 'github'][0];
+  const { line, mirror, sourceUnreachable, oldAddress } = updateState;
+  return (sourceUnreachable && mirror) || (oldAddress && line) || FALLBACK[line || 'github'][0];
 }
 
-/** 可以换用的线路:除了正在用的那条;旧安装已删除、还没装上时三条都行。 */
+/** 可以换用的线路:除了正在用的那条;从旧地址安装的,或旧安装已删除、还没装上时三条都行。 */
 export function switchChoices(): UpdateLine[] {
-  return LINES.filter(line => updateState.reinstallPending || line !== updateState.line);
+  return LINES.filter(line => updateState.reinstallPending || updateState.oldAddress || line !== updateState.line);
 }
 
 /** 打开「更换线路」窗口(关掉更新窗口);旧安装已删除、还没装上时沿用上次的线路。 */

@@ -35,9 +35,9 @@ const MASTER_TIP = '停用后不再摘要和注入，也不再隐藏新的楼层
 
 /* 更新线路：安装来源是本扩展的某条线路（或酒馆连不上安装来源）时显示，可以更换 */
 const lineText = computed(() => {
-  const { line, sourceUnreachable } = updateState;
+  const { line, sourceUnreachable, oldAddress } = updateState;
   if (!line) return '酒馆连不上安装来源';
-  return `更新线路：${LINE_LABEL[line]}${sourceUnreachable ? '（酒馆连不上）' : ''}`;
+  return `更新线路：${LINE_LABEL[line]}${sourceUnreachable ? '（酒馆连不上）' : oldAddress ? '（旧地址）' : ''}`;
 });
 
 /* 设置目录：只在页内跳转，不改配置。 */
