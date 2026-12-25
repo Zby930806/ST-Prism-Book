@@ -105,7 +105,7 @@ defineExpose({ open });
   >
     <div v-if="editing" class="bbs-summary-editor">
       <p v-if="parents.length" class="bbs-field-hint bbs-nested-hint">
-        已并入 {{ parents.length }} 条上层总结。下方可展开核对，只保存手动修改的内容。
+        已并入 {{ parents.length }} 条上层总结，请一并核对。
       </p>
       <!-- 时间仅叶子可编辑(起止两端);总结只压文本,无时间字段 -->
       <div v-if="editing.kind === 'leaf'" class="bbs-modal-field bbs-time-pair">
@@ -123,8 +123,8 @@ defineExpose({ open });
         <textarea v-model="editing.text" class="bbs-input bbs-modal-textarea" :rows="parents.length ? 6 : 8"></textarea>
       </label>
       <p class="bbs-field-hint bbs-edit-count" aria-live="polite">{{ editingCount }}</p>
-      <details v-for="(parent, index) in parents" :key="parent.id" class="bbs-related-summary">
-        <summary>{{ parent.label }} · {{ index + 1 }}/{{ parents.length }}{{ parent.text !== parent.original ? ' · 已修改' : ' · 展开核对' }}</summary>
+      <details v-for="(parent, index) in parents" :key="parent.id" class="bbs-disclosure bbs-related-summary">
+        <summary>{{ parent.label }} · {{ index + 1 }}/{{ parents.length }}{{ parent.text !== parent.original ? ' · 已修改' : '' }}</summary>
         <label class="bbs-modal-field">
           <span class="bbs-modal-label">{{ parent.label }}内容</span>
           <textarea v-model="parent.text" class="bbs-input bbs-modal-textarea" rows="6"></textarea>
@@ -141,59 +141,16 @@ defineExpose({ open });
 
 <style scoped>
 /* 长总结只滚动编辑区，让标题和操作键始终可见。留出输入框的焦点描边。 */
-.bbs-summary-editor {
-  display: flex;
-  flex-direction: column;
-  gap: inherit;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  margin: -6px;
-  padding: 6px;
-}
+.bbs-summary-editor { display: flex; flex-direction: column; gap: inherit; min-height: 0; margin: -6px; padding: 6px; overflow-y: auto; overscroll-behavior: contain; }
 .bbs-summary-editor > * { flex: 0 0 auto; }
-/* 起止时间:两个输入框并排,各占一半 */
-.bbs-time-pair {
-  display: flex;
-  flex-direction: row;
-  gap: 10px;
-}
-.bbs-time-col {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
+/* 起止时间：两个输入框并排，各占一半 */
+.bbs-time-pair { display: flex; gap: 12px; }
+.bbs-time-col { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 0; }
 /* 编辑已被总结收纳的节点时的提醒 */
-.bbs-nested-hint {
-  margin: 0;
-  color: var(--bbs-ink-soft);
-}
-.bbs-related-summary {
-  border-top: 1px solid var(--bbs-line);
-  padding-top: 10px;
-}
-.bbs-related-summary summary {
-  font-size: 13px;
-  color: var(--bbs-ink-soft);
-  cursor: pointer;
-}
-.bbs-related-summary[open] summary { margin-bottom: 10px; }
-.bbs-modal-textarea {
-  resize: vertical;
-  min-height: 120px;
-  line-height: 1.6;
-  font-family: var(--bbs-font-sans);
-}
-/* 编辑框下的字数:右对齐、贴着输入框(抵掉弹窗的 14px 间距),只是提示,不变色 */
-.bbs-modal .bbs-edit-count {
-  margin: -10px 0 0;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-@media (max-width: 640px) {
-  .bbs-time-pair { flex-direction: column; }
-  .bbs-time-col { width: 100%; }
-}
+.bbs-nested-hint { margin: 0; color: var(--bbs-ink-soft); }
+.bbs-related-summary { border-top: .5px solid var(--bbs-line); }
+.bbs-modal-textarea { min-height: 140px; font: 400 16px/1.85 var(--bbs-font-reading); }
+/* 编辑框下的字数：右对齐、贴着输入框（抵掉弹窗的间隔），只是提示，不变色 */
+.bbs-modal .bbs-edit-count { margin: -10px 0 0; font-variant-numeric: tabular-nums; text-align: right; }
+@media (max-width: 640px) { .bbs-time-pair { flex-direction: column; } .bbs-time-col { width: 100%; } }
 </style>

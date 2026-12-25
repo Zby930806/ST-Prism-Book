@@ -26,7 +26,7 @@ function toggle(): void {
 </script>
 
 <template>
-  <article class="bbs-summary-card bbs-fp-card" :class="{ 'is-expanded': expanded }">
+  <article class="bbs-fp-card" :class="{ 'is-expanded': expanded }">
     <!-- 主区按钮的点击(含键盘 Enter、空格触发的点击)冒泡到头部统一切换;头部空白处也可点 -->
     <header class="bbs-fp-head" @click="toggle">
       <button class="bbs-fp-head-main" type="button" :aria-expanded="expanded" :aria-controls="drawerId">
@@ -48,108 +48,29 @@ function toggle(): void {
 </template>
 
 <style scoped>
-/* 外层卡用 --bbs-bg(页面底色),与主界面「页面底 → surface 卡片 → surface-2 次级块」的层次一致:
-   楼层面板即一块「迷你页面」。收起态收窄内边距,展开态恢复常规 padding。 */
-.bbs-fp-card {
-  background: var(--bbs-bg);
-  padding: 9px 12px;
-}
-/* 展开态的下边距一半让给抽屉内边距(见下),视觉上仍是 12px */
-.bbs-fp-card.is-expanded {
-  padding: 12px 14px 6px;
-}
+/* 一张小纸贴在聊天楼层下面：纸色底、一圈细边。收起时只有一行高 */
+.bbs-fp-card { min-width: 0; padding: 8px 8px 8px 16px; border-radius: 18px; background: var(--bbs-bg); box-shadow: inset 0 0 0 .5px var(--bbs-line-strong); }
+.bbs-fp-card.is-expanded { padding-bottom: 14px; }
 
-/* 卡片头:左侧主区 + 右侧操作键 */
-.bbs-fp-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  flex-wrap: nowrap;
-}
-/* 主区按钮:去掉按钮外观,只保留可聚焦与焦点环;纵向撑满头部,点按区域与头部同高 */
-.bbs-fp-head-main {
-  flex: 1 1 auto;
-  align-self: stretch;
-  min-width: 0;
-  min-height: var(--bbs-control-h-sm);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.bbs-fp-head-content {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-}
-/* 展开箭头:收起时朝右,展开时朝下 */
-.bbs-fp-caret {
-  flex: 0 0 auto;
-  color: var(--bbs-ink-muted);
-  transform: rotate(-90deg);
-  transition: transform var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-fp-caret.is-open {
-  transform: none;
-}
-.bbs-fp-head-main:focus-visible {
-  outline: 2px solid var(--bbs-accent);
-  outline-offset: 2px;
-  border-radius: var(--bbs-radius-sm);
-}
-.bbs-fp-card.is-expanded .bbs-fp-head {
-  margin-bottom: 8px;
-}
+/* 卡片头：左侧主区 + 右侧操作键 */
+.bbs-fp-head { display: flex; align-items: center; gap: 2px; cursor: pointer; }
+/* 主区按钮：去掉按钮外观，只保留可聚焦与焦点环；纵向撑满头部，点按区域与头部同高 */
+.bbs-fp-head-main { display: flex; flex: 1 1 auto; align-items: center; align-self: stretch; gap: 10px; min-width: 0; min-height: var(--bbs-control-h-sm); margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bbs-fp-head-content { display: flex; flex: 1 1 auto; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; }
+/* 展开箭头：收起时朝右，展开时朝下 */
+.bbs-fp-caret { flex: 0 0 auto; margin-right: 6px; font-size: 13px; color: var(--bbs-ink-muted); transform: rotate(-90deg); transition: transform var(--bbs-dur) var(--bbs-ease); }
+.bbs-fp-caret.is-open { transform: none; }
+.bbs-fp-head:hover .bbs-fp-caret { color: var(--bbs-accent); }
+.bbs-fp-head-main:focus-visible { outline: 2px solid var(--bbs-accent); outline-offset: 2px; border-radius: var(--bbs-radius-sm); }
 
 /* 抽屉 */
-.bbs-fp-drawer {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-fp-drawer.is-open {
-  grid-template-rows: 1fr;
-}
-/* 抽屉向左右外扩 6px、内容再缩回 6px:裁剪框比内容宽一圈,贴边控件的焦点环(外扩 5px)不被裁掉 */
-.bbs-fp-drawer-inner {
-  min-height: 0;
-  margin: 0 -6px;
-  overflow: hidden;
-}
-.bbs-fp-drawer-body {
-  padding: 4px 6px 6px;
-  opacity: 0;
-  transform: translateY(-8px);
-  transition:
-    opacity var(--bbs-dur) var(--bbs-ease),
-    transform var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-fp-drawer.is-open .bbs-fp-drawer-body {
-  opacity: 1;
-  transform: none;
-}
+.bbs-fp-drawer { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--bbs-dur) var(--bbs-ease); }
+.bbs-fp-drawer.is-open { grid-template-rows: 1fr; }
+/* 抽屉向左右外扩、内容再缩回来：裁剪框比内容宽一圈，贴边控件的底色和焦点环不被裁掉 */
+.bbs-fp-drawer-inner { min-height: 0; margin: 0 -8px 0 -16px; overflow: hidden; }
+.bbs-fp-drawer-body { padding: 8px 16px 6px; opacity: 0; transform: translateY(-8px); transition: opacity var(--bbs-dur) var(--bbs-ease), transform var(--bbs-dur) var(--bbs-ease); }
+.bbs-fp-drawer.is-open .bbs-fp-drawer-body { opacity: 1; transform: none; }
 
-@media (max-width: 640px), (pointer: coarse) {
-  .bbs-fp-head-main {
-    min-height: 40px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .bbs-fp-drawer,
-  .bbs-fp-drawer-body,
-  .bbs-fp-caret {
-    transition: none;
-  }
-}
+@media (max-width: 640px), (pointer: coarse) { .bbs-fp-head-main { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) { .bbs-fp-drawer, .bbs-fp-drawer-body, .bbs-fp-caret { transition: none; } }
 </style>

@@ -4,7 +4,7 @@
  * 番外楼不打断）：单层点击直接补摘那一楼，多层的一段打开批量补摘确认、只补这一段。概览补摘处理到期或本次已失败的楼层。正常等待的楼层仍能提前摘。
  * 清洗后没有故事正文的楼层（只有状态栏、时间标签、思考或旁注）无法摘要，单独列出并提供「标为番外」。
  */
-import Icon from '@/components/Icon.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import { apiSettings, normalizeSummaryDelay } from '@/api/settings';
 import { batchState, cancelBatchBackfill, engineState, floorBackfillState, isAiFloor, setFloorOmit, summarizeFloor } from '@/memory/engine';
 import { derivedMeta } from '@/memory/store';
@@ -20,12 +20,10 @@ const page = useSummaryPage();
 const { pendingFloors, pendingGroups, allowMemoryEdit } = page;
 const { batchEta, openBatchConfirm } = page.batch;
 
-// 设了「延后摘要」时，最近的几条回复没有摘要是正常的，说明一句，免得被当成漏摘
-const delayNote = computed(() => {
+// 最近几条回复没有摘要是正常的：说明什么时候写，免得被当成漏摘
+const waitingTip = computed(() => {
   const delay = normalizeSummaryDelay(apiSettings.summaryDelayFloors);
-  return delay && pendingGroups.value.waiting.length
-    ? `已设置「延后摘要」（延后 ${delay} 条回复），到时自动摘要。`
-    : '';
+  return (delay ? `已设置「延后摘要」（延后 ${delay} 条回复），到时自动摘要。` : '下一次发送消息时自动摘要。') + '也可以现在提前摘。';
 });
 
 const bodyless = computed(() => pendingGroups.value.bodyless);
@@ -97,39 +95,37 @@ async function markOmit(floor: number) {
 
   <!-- 正常等待、待补摘和缺正文分开列出。 -->
   <section v-if="pendingFloors.length" class="bbs-pending bbs-backfill" aria-label="未摘要楼层">
-    <div class="bbs-pending-head">
-      <span class="bbs-pending-label" :data-count="pendingFloors.length">
-        <Icon name="summary" />未摘要楼层
-      </span>
+    <p class="bbs-pending-label">未摘要楼层 <b>{{ pendingFloors.length }}</b></p>
+    <div v-if="ranges.length" class="bbs-pending-group">
+      <p class="bbs-backfill-label">待补摘</p>
+      <div class="bbs-pending-chips">
+        <button
+          v-for="range in pendingWindow.items"
+          :key="range.first"
+          class="bbs-pending-chip"
+          type="button"
+          :disabled="engineState.running || summarizingFloor !== null || batchState.running"
+          :title="range.floors.length > 1 ? `补摘楼层 ${rangeName(range)}，共 ${range.floors.length} 层` : `给楼层 ${rangeName(range)} 生成摘要`"
+          :aria-label="range.floors.length > 1 ? `补摘楼层 ${rangeName(range)}，共 ${range.floors.length} 层` : `给楼层 ${rangeName(range)} 生成摘要`"
+          @click="openRange(range)"
+        >
+          <span v-if="summarizingFloor !== null && range.floors.includes(summarizingFloor)" class="bbs-spin"></span>
+          <template v-else>{{ rangeName(range) }}<small v-if="range.floors.length > 1" class="bbs-pending-count">{{ range.floors.length }} 层</small></template>
+        </button>
+      </div>
     </div>
-    <p v-if="ranges.length" class="bbs-backfill-description">待补摘 · 点击一楼或一段单独补摘，也可用上方的「补摘」一起处理。</p>
-    <div v-if="ranges.length" class="bbs-pending-chips">
-      <button
-        v-for="range in pendingWindow.items"
-        :key="range.first"
-        class="bbs-pending-chip"
-        type="button"
-        :disabled="engineState.running || summarizingFloor !== null || batchState.running"
-        :title="range.floors.length > 1 ? `补摘楼层 ${rangeName(range)}，共 ${range.floors.length} 层` : `给楼层 ${rangeName(range)} 生成摘要`"
-        :aria-label="range.floors.length > 1 ? `补摘楼层 ${rangeName(range)}，共 ${range.floors.length} 层` : `给楼层 ${rangeName(range)} 生成摘要`"
-        @click="openRange(range)"
-      >
-        <span v-if="summarizingFloor !== null && range.floors.includes(summarizingFloor)" class="bbs-spin"></span>
-        <template v-else>{{ rangeName(range) }}<small v-if="range.floors.length > 1" class="bbs-pending-count">{{ range.floors.length }} 层</small></template>
-      </button>
-    </div>
-    <template v-if="waiting.length">
-      <p class="bbs-backfill-description">正常等待 · {{ delayNote || '按当前设置，下一次发送消息时自动摘要。' }}点击楼层号可提前摘。</p>
+    <div v-if="waiting.length" class="bbs-pending-group">
+      <p class="bbs-backfill-label">正常等待<InfoTip label="正常等待" :text="waitingTip" /></p>
       <div class="bbs-pending-chips">
         <button v-for="floor in waiting" :key="floor" type="button" class="bbs-pending-chip bbs-waiting-chip"
-          :aria-label="`提前摘要楼层 #${floor}`" :disabled="engineState.running || summarizingFloor !== null || batchState.running"
+          :title="`提前摘要楼层 #${floor}`" :aria-label="`提前摘要楼层 #${floor}`" :disabled="engineState.running || summarizingFloor !== null || batchState.running"
           @click="summarizeOne(floor)">#{{ floor }}</button>
         <button class="bbs-btn bbs-btn-sm" type="button" :disabled="engineState.running || batchState.running"
           @click="openBatchConfirm('all')">全部补摘（含等待）</button>
       </div>
-    </template>
+    </div>
     <div v-if="bodyless.length" class="bbs-pending-bodyless">
-      <p class="bbs-backfill-description">以下楼层清洗后没有故事正文（只有状态栏、时间标签、思考或旁注），无法摘要，会一直待摘要并拦截生成。可编辑正文、删除这一楼，或标为番外跳过。</p>
+      <p class="bbs-backfill-label">没有正文，会拦截生成<InfoTip label="没有正文的楼层" text="清洗后没有故事正文（只有状态栏、时间标签、思考或旁注），无法摘要。可编辑正文、删除这一楼，或标为番外跳过。" /></p>
       <div class="bbs-pending-chips">
         <span v-for="floor in bodyless" :key="floor" class="bbs-pending-bodyless-item">
           <span class="bbs-pending-bodyless-floor">#{{ floor }}</span>
@@ -149,157 +145,32 @@ async function markOmit(floor: number) {
 </template>
 
 <style scoped>
-/* —— 未摘要楼层:待办面板,细边卡片加左侧强调条,提示「这些楼还没摘」 —— */
-.bbs-pending {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 14px;
-  padding: 12px 16px 14px;
-  border: 1px solid var(--bbs-line);
-  border-left: 3px solid var(--bbs-accent);
-  border-radius: var(--bbs-radius);
-  background: var(--bbs-surface);
-}
-.bbs-backfill-description {
-  margin: 0;
-  font-size: 12.5px;
-  font-weight: 400;
-  line-height: 1.7;
-  color: var(--bbs-ink-muted);
-}
-/* 标题行:标签靠左 */
-.bbs-pending-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.bbs-pending-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--bbs-accent);
-}
-/* 标签后跟一枚计数小点,强化「有 N 楼待办」 */
-.bbs-pending-label::after {
-  content: attr(data-count);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--bbs-radius-pill);
-  background: var(--bbs-accent);
-  color: var(--bbs-accent-ink);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-/* 批量进行中的进度块:旋转环 + 进度文字 + 取消键,下方一条细进度条 */
-.bbs-batch-progress {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--bbs-accent);
-  font-variant-numeric: tabular-nums;
-}
-.bbs-batch-progress .bbs-spin {
-  width: 12px;
-  height: 12px;
-}
-/* 剩余时间:估算值,用次要色,窄屏可以折到下一行 */
-.bbs-batch-eta {
-  font-weight: 400;
-  color: var(--bbs-ink-muted);
-}
-/* 当前阶段(合并摘要 / 逐层摘要):与剩余时间同为次要信息 */
-.bbs-batch-stage {
-  font-weight: 500;
-  color: var(--bbs-ink-soft);
-}
-.bbs-batch-cancel {
-  margin-left: auto;
-}
-.bbs-batch-bar {
-  height: 4px;
-  border-radius: var(--bbs-radius-pill);
-  background: var(--bbs-surface-2);
-  overflow: hidden;
-}
-.bbs-batch-bar > i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--bbs-accent);
-  transition: width var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-pending-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.bbs-pending-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 40px;
-  min-height: var(--bbs-control-h-sm);
-  padding: 0 9px;
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-surface-2);
-  color: var(--bbs-ink);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: color 0.15s, background 0.15s, border-color 0.15s;
-}
-.bbs-pending-chip:hover:not(:disabled) {
-  color: var(--bbs-accent-ink);
-  border-color: var(--bbs-accent);
-  background: var(--bbs-accent);
-}
+/* 一行排开：标题和数量、待补摘的楼层、正常等待的楼层，放不下就整组折行 */
+.bbs-pending { display: flex; flex-flow: row wrap; align-items: center; gap: 8px 14px; padding: 0 0 18px; border-bottom: .5px solid var(--bbs-line); }
+.bbs-pending + .bbs-pending { padding-top: 18px; }
+.bbs-pending-label { margin: 0; font-size: 14px; font-weight: 600; color: var(--bbs-ink); }
+.bbs-pending-label b { margin-left: 4px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--bbs-accent); }
+.bbs-backfill-label { display: inline-flex; align-items: center; margin: 0; font-size: 13px; line-height: 1.7; color: var(--bbs-ink-muted); }
+.bbs-pending-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.bbs-pending-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: var(--bbs-control-h-sm); padding: 0 14px; border: 0; border-radius: var(--bbs-radius-pill); background: var(--bbs-tint); color: var(--bbs-ink); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; }
+.bbs-pending-chip:hover:not(:disabled) { background: var(--bbs-fill); color: var(--bbs-accent-ink); }
+.bbs-pending-chip:disabled { opacity: .55; }
 /* 多层的一段：楼层范围后跟层数 */
-.bbs-pending-count {
-  margin-left: 8px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--bbs-ink-muted);
-}
-.bbs-pending-chip:hover:not(:disabled) .bbs-pending-count {
-  color: inherit;
-}
-.bbs-pending-chip:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-/* 没有故事正文的楼层:楼层号 + 「标为番外」,与待补摘的楼层分开列出 */
-.bbs-pending-bodyless {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--bbs-line);
-}
-.bbs-pending-bodyless-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.bbs-pending-bodyless-floor {
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--bbs-ink);
-}
-/* 窄屏和触屏:楼层号加大到 40px 高,便于点按 */
-@media (max-width: 640px), (pointer: coarse) {
-  .bbs-pending-chip { min-width: 44px; min-height: 40px; }
-}
+.bbs-pending-count { margin-left: 8px; font-size: 12px; color: var(--bbs-ink-muted); }
+.bbs-pending-chip:hover:not(:disabled) .bbs-pending-count { color: inherit; }
+/* 名称和它后面的楼层号是一组，折行时一起走；没有故事正文的楼层（楼层号 + 「标为番外」）另起一行 */
+.bbs-pending-group, .bbs-pending-bodyless { display: flex; flex-flow: row wrap; align-items: center; gap: 8px 14px; min-width: 0; max-width: 100%; }
+.bbs-pending-bodyless { flex: 1 1 100%; }
+.bbs-pending-bodyless-item { display: inline-flex; align-items: center; gap: 8px; margin-right: 6px; }
+.bbs-pending-bodyless-floor { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--bbs-ink); }
+
+/* 批量进行中：旋转环、进度、剩余时间、取消，下方一条细进度条 */
+.bbs-job-progress { display: block; padding-bottom: 20px; }
+.bbs-batch-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.bbs-batch-count { font-weight: 600; color: var(--bbs-ink); }
+.bbs-batch-eta, .bbs-batch-stage { font-size: 13px; color: var(--bbs-ink-muted); }
+.bbs-batch-cancel { margin-left: auto; }
+.bbs-batch-bar { height: 4px; margin-top: 12px; overflow: hidden; border-radius: var(--bbs-radius-pill); background: var(--bbs-track); }
+.bbs-batch-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--bbs-fill); transition: width var(--bbs-dur) var(--bbs-ease); }
+@media (max-width: 640px) { .bbs-pending-label { flex-basis: 100%; } }
 </style>

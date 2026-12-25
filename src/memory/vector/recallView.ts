@@ -113,7 +113,7 @@ export function recallButtonLabel(d: RecallDebug): { text: string; title: string
   const title = recallStatusText(d);
   if (phase === 'none') return { text: '召回', title };
   if (phase === 'running') return { text: (d.indexPending ?? 0) > 0 ? '补索引中…' : '召回中…', title };
-  if (phase === 'done') return { text: `召回 ${recalledItems(d).length}`, title: `${title}点击查看内容。` };
+  if (phase === 'done') return { text: `召回 ${recalledItems(d).length}`, title };
   return { text: phase === 'failed' ? '召回失败' : '未召回', title };
 }
 

@@ -30,7 +30,7 @@ const props = defineProps<{
   /** 有有效摘要可写入时才能手动修改了解清单 */
   canEditKnowledge?: boolean;
   knowledgeWarning?: string;
-  knowledgeNote?: string;
+  knowledgeTip?: string;
 }>();
 const emit = defineEmits<{
   (e: 'toggle-important'): void;
@@ -65,15 +65,14 @@ const enrichTitle = computed(() => (props.canEnrich
     :name="npc.name"
     :chips="chips"
     :fields="fields"
-    :hint="tier === 'main' ? '暂无档案或状态记录，可在编辑中补充。' : undefined"
+    :hint="tier === 'main' ? '暂无档案' : undefined"
     :variant="tier"
-    :follow="npc.follow"
   >
     <template #actions>
-      <IconButton icon="star" class="bbs-npc-star" :pressed="tier === 'main'" :label="'主要角色：' + npc.name" :title="starTitle" @click="emit('toggle-important')" />
       <IconButton v-if="tier !== 'main'" icon="follow" :pressed="following" :label="'随行：' + npc.name" :title="followTitle" @click="emit('toggle-follow')" />
       <IconButton icon="edit" :label="'编辑角色：' + npc.name" title="编辑" @click="emit('edit')" />
       <IconButton icon="trash" tone="danger" :label="'删除角色：' + npc.name" title="删除" @click="emit('remove')" />
+      <IconButton icon="star" class="bbs-npc-star" :pressed="tier === 'main'" :label="'主要角色：' + npc.name" :title="starTitle" @click="emit('toggle-important')" />
     </template>
     <template v-if="gaps" #footer>
       <span class="bbs-npc-gap">档案缺：{{ gaps }}</span>
@@ -84,15 +83,16 @@ const enrichTitle = computed(() => (props.canEnrich
     </template>
     <template v-if="knowledge" #below>
       <NpcKnowledge :name="npc.name" :user-name="userName || '主角'" :entries="knowledge" :can-edit="!!canEditKnowledge"
-        :warning="knowledgeWarning" :note="knowledgeNote"
+        :warning="knowledgeWarning" :tip="knowledgeTip"
         @add="emit('knowledge-add')" @edit="k => emit('knowledge-edit', k)" @remove="k => emit('knowledge-remove', k)" />
     </template>
   </NpcCardBase>
 </template>
 
 <style scoped>
-/* 主要角色开关按下时用警告色（金色星标），与随行等其他开关的强调色区分。 */
-.bbs-npc-star.is-active { color: var(--bbs-warning); background: var(--bbs-warning-soft); }
-.bbs-npc-gap { flex: 1 1 auto; min-width: 0; font-size: 12px; line-height: 1.6; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
+/* 主要角色：一颗实心的星，没有底色，和随行等其他开关区分。 */
+.bbs-npc-star.is-active { background: none; color: var(--bbs-fill); }
+.bbs-npc-star.is-active :deep(svg) { fill: currentColor; }
+.bbs-npc-gap { flex: 1 1 auto; min-width: 0; font-size: 13px; line-height: 1.7; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
 .bbs-npc-enrich { flex: 0 0 auto; }
 </style>

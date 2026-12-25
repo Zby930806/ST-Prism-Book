@@ -13,7 +13,6 @@ defineProps<{ recall: FloorRecallView }>();
 <template>
   <FloorSection
     class="bbs-fp-recall"
-    icon="bookmark"
     :title="recall.items.length ? `召回 · ${recall.items.length} 段` : '召回'"
     :note="recall.statusText"
     :note-tone="recall.phase === 'failed' ? 'danger' : undefined"
@@ -23,10 +22,5 @@ defineProps<{ recall: FloorRecallView }>();
 </template>
 
 <style scoped>
-/* 与变动分区同一层级:列表条目用抬起面(surface,与变动条一致),徽标用次级面(surface-2) */
-.bbs-fp-recall {
-  margin-top: 14px;
-  --bbs-recall-item-bg: var(--bbs-surface);
-  --bbs-recall-badge-bg: var(--bbs-surface-2);
-}
+.bbs-fp-recall { margin-top: 16px; }
 </style>

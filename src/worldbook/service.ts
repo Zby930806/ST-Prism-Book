@@ -59,10 +59,10 @@ export function currentTarget(): string {
 }
 /** 写入目标不可用的原因；可用时返回空串。 */
 export function targetIssue(name = currentTarget()): string {
-  if (!name) return '还没有写入目标：当前聊天没有绑定世界书，角色也没有主世界书。请在「写入目标」中选择一本，或新建一本并绑定到当前聊天。';
+  if (!name) return '还没有写入目标，请选择一本世界书，或新建一本并绑定到当前聊天。';
   if (worldHost.names && !worldHost.names.includes(name)) return worldbookState.target
-    ? '所选的世界书「' + name + '」不存在：可能已被删除或改名。请在「写入目标」中重新选择。'
-    : '默认的世界书「' + name + '」不存在：可能已被删除或改名。请在「写入目标」中选择一本，或在酒馆中重新绑定。';
+    ? '所选的世界书「' + name + '」不存在，请重新选择。'
+    : '默认的世界书「' + name + '」不存在，请选择一本，或在酒馆中重新绑定。';
   return '';
 }
 /** 当前聊天启用的其他世界书（只读参考，不含写入目标）。 */
@@ -179,7 +179,7 @@ export async function generateSuggestions(opts: { auto?: boolean } = {}): Promis
     if (auto) {
       const ctx = getContext();
       if (ctx?.getCurrentChatId()) autoFailure = { chatId: String(ctx.getCurrentChatId()), aiTotal: totalAiFloors(ctx) };
-      worldbookRun.autoNote = '自动建议没有完成：' + failure.message + ' 再新增 ' + worldbookSettings.auto.interval + ' 个 AI 楼层后会再次运行，也可以手动生成。';
+      worldbookRun.autoNote = '自动建议没有完成：' + failure.message + ' 再新增 ' + worldbookSettings.auto.interval + ' 个 AI 楼层后再次运行。';
       worldbookRun.status = '';
       console.warn('[棱镜宝书] 自动世界书建议没有完成（不影响正文）', error);
     } else {
@@ -209,7 +209,7 @@ export function evaluateAuto(ctx: STContext | null = getContext()): { run: boole
   return { run: true, note: '' };
 }
 export function autoPauseNote(pending: number): string {
-  return '有 ' + pending + ' 条建议待审核，自动建议暂停；处理完后，在下一次正文生成结束时继续。';
+  return '有 ' + pending + ' 条建议待审核，自动建议暂停，处理完后继续。';
 }
 
 /** 正文生成结束后调用：满足条件时运行一次自动建议。 */

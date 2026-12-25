@@ -90,45 +90,41 @@ const basis = computed(() => [floorsText(s.value.floors), s.value.kind === 'flag
       <template v-else>
         <button type="button" class="bbs-btn bbs-btn-sm" :disabled="locked" @click="emit('ignore')">忽略</button>
         <IconButton icon="edit" size="sm" :label="'编辑建议：' + s.title" title="编辑后再应用" :disabled="locked || stale || !!bookError" @click="emit('edit')" />
-        <button type="button" class="bbs-btn bbs-btn-sm bbs-btn-primary" :disabled="!canApply" @click="emit('apply')"><Icon name="check" />{{ stale ? '仍然应用' : '应用' }}</button>
+        <button type="button" class="bbs-btn bbs-btn-sm bbs-btn-soft" :disabled="!canApply" @click="emit('apply')"><Icon name="check" />{{ stale ? '仍然应用' : '应用' }}</button>
       </template>
     </footer>
   </article>
 </template>
 
 <style scoped>
-.wb-card { min-width: 0; margin: 10px 0 0; padding: 12px 14px; border: 1px solid var(--bbs-line); border-radius: 12px; background: var(--bbs-surface); }
-.wb-card.is-pending { border-left: 3px solid var(--bbs-accent); }
-.wb-card.is-pending.is-flag { border-left-color: var(--bbs-warning); }
-.wb-card:not(.is-pending) { border-style: dashed; }
-.wb-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
-.wb-card-title { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 14.5px; font-weight: 650; color: var(--bbs-ink); overflow-wrap: anywhere; }
-.wb-uid { font: 12px/1.6 var(--bbs-font-mono); color: var(--bbs-ink-muted); }
-.wb-tag { padding: 0 8px; border-radius: var(--bbs-radius-pill); background: var(--bbs-surface-2); font-size: 11.5px; line-height: 1.8; color: var(--bbs-ink-soft); }
+/* 一条建议一段，上面一条细线；处理过的压暗 */
+.wb-card { min-width: 0; padding: 18px 0; border-top: .5px solid var(--bbs-line); }
+.wb-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.wb-card-title { flex: 0 1 auto; min-width: 0; margin: 0; font: 600 19px/1.5 var(--bbs-font-reading); letter-spacing: .02em; color: var(--bbs-ink); overflow-wrap: anywhere; }
+.wb-card:not(.is-pending) .wb-card-title { color: var(--bbs-ink-soft); }
+.wb-uid { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
+.wb-tag { padding: 0 10px; border-radius: var(--bbs-radius-pill); background: var(--bbs-tint); font-size: 12px; line-height: 1.9; color: var(--bbs-ink-soft); }
 .wb-tag.is-done { background: var(--bbs-accent-soft); color: var(--bbs-accent); }
 .wb-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 8px 0 0; }
-.wb-keys-label { margin-right: 2px; font-size: 12px; color: var(--bbs-ink-muted); }
-.wb-chip { padding: 1px 8px; border-radius: var(--bbs-radius-xs); background: var(--bbs-accent-soft); color: var(--bbs-accent); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
-.wb-chip.is-muted { background: var(--bbs-surface-2); color: var(--bbs-ink-soft); }
-.wb-text { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 13.5px/1.85 var(--bbs-font-reading); color: var(--bbs-ink); }
-.wb-diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
-.wb-diff-col { min-width: 0; padding: 8px 10px; border: 1px solid var(--bbs-line); border-radius: 8px; background: var(--bbs-bg); }
-.wb-diff-col .wb-text { max-height: 260px; margin: 2px 0 0; overflow: auto; }
-.wb-diff-label { font-size: 11.5px; font-weight: 600; color: var(--bbs-ink-muted); }
+.wb-keys-label { margin-right: 6px; font-size: 13px; color: var(--bbs-ink-muted); }
+.wb-chip { padding: 0 10px; border-radius: var(--bbs-radius-pill); background: var(--bbs-tint); font-size: 13px; line-height: 1.9; color: var(--bbs-ink); overflow-wrap: anywhere; }
+.wb-chip.is-muted { color: var(--bbs-ink-soft); }
+.wb-text { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 16px/1.85 var(--bbs-font-reading); color: var(--bbs-ink); }
+.wb-diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 12px; }
+.wb-diff-col { min-width: 0; padding: 12px 16px 14px; border-radius: var(--bbs-radius); background: var(--bbs-surface); }
+.wb-diff-col .wb-text { max-height: 260px; margin: 2px 0 0; overflow: auto; font-size: 15px; }
+.wb-diff-label { font-size: 13px; color: var(--bbs-ink-muted); }
 .wb-part.is-same { color: var(--bbs-ink-soft); }
 .wb-part.is-removed { background: var(--bbs-danger-soft); color: var(--bbs-danger); text-decoration: line-through; text-decoration-thickness: 1px; }
-.wb-part.is-added { background: var(--bbs-accent-soft); color: var(--bbs-ink); box-shadow: inset 0 -1.5px 0 var(--bbs-accent); }
+.wb-part.is-added { background: var(--bbs-accent-soft); color: var(--bbs-ink); }
 .wb-empty-text { color: var(--bbs-ink-muted); }
-.wb-link { margin-top: 6px; padding: 0; border: 0; background: none; color: var(--bbs-accent); font-size: 12.5px; cursor: pointer; }
-.wb-link:focus-visible { outline: 2px solid var(--bbs-accent); outline-offset: 2px; }
-.wb-flag { margin: 8px 0 0; font-size: 13.5px; line-height: 1.8; color: var(--bbs-ink); white-space: pre-wrap; }
-.wb-basis { margin: 8px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--bbs-ink-soft); overflow-wrap: anywhere; }
-.wb-basis-label { margin-right: 6px; font-weight: 600; color: var(--bbs-ink-muted); }
-.wb-warnings { margin: 6px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.7; color: var(--bbs-ink-muted); }
-.wb-problem { margin: 8px 0 0; }
-.wb-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 10px; }
-@media (max-width: 640px) {
-  .wb-diff { grid-template-columns: minmax(0, 1fr); }
-  .wb-card { padding: 12px; }
-}
+.wb-link { min-height: 32px; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--bbs-accent); font-size: 13.5px; cursor: pointer; }
+.wb-link:focus-visible { outline: 2px solid var(--bbs-accent); outline-offset: 2px; border-radius: var(--bbs-radius-xs); }
+.wb-flag { margin: 8px 0 0; font-size: 15px; line-height: 1.8; color: var(--bbs-ink); white-space: pre-wrap; }
+.wb-basis { margin: 10px 0 0; font-size: 13.5px; line-height: 1.75; color: var(--bbs-ink-soft); overflow-wrap: anywhere; }
+.wb-basis-label { margin-right: 10px; color: var(--bbs-ink-muted); }
+.wb-warnings { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.75; color: var(--bbs-ink-muted); }
+.wb-problem { margin: 10px 0 0; }
+.wb-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+@media (max-width: 640px) { .wb-diff { grid-template-columns: minmax(0, 1fr); gap: 10px; } }
 </style>

@@ -72,10 +72,10 @@ const OWN_CHANNEL_FIELDS = ['prefill', 'customHeaders', 'customBody'] as const;
 export type TaskType = 'summary' | 'resummary';
 
 /**
- * 密钥存放方式的提醒,显示在填写密钥的地方。渠道与柏宝绘、柏宝砚共用(baibai_api_channels),
+ * 密钥存放方式的提醒,只在设置页页脚显示一次。渠道与柏宝绘、柏宝砚共用(baibai_api_channels),
  * 和其他设置一样存在酒馆的扩展设置里;同一页面运行的脚本(如角色卡自带的脚本)都读得到。
  */
-export const API_KEY_STORAGE_NOTE = '密钥和其他设置一样保存在酒馆的扩展设置里（渠道与柏宝绘、柏宝砚共用），同一页面运行的脚本（例如角色卡自带的脚本）也能读到，请不要运行来路不明的角色卡脚本。备份会移除密钥字段和自定义请求头。分享版还会移除请求体和地址参数，分享前请检查提示词、模板和地址路径。';
+export const API_KEY_STORAGE_NOTE = 'API 密钥保存在酒馆的扩展设置里，同一页面运行的脚本也能读到，请不要运行来路不明的角色卡脚本。分享 settings.json 或截图前先遮盖密钥；设置备份已去掉密钥，转发前仍请检查其中的提示词和地址。';
 
 /** 自定义提示词:空串表示沿用 prompts.ts 内置模板,非空则整体覆盖该任务的模板。 */
 export interface CustomPrompts {

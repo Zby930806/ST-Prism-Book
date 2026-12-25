@@ -7,15 +7,17 @@
 import EmptyState from '@/components/EmptyState.vue';
 import IconButton from '@/components/IconButton.vue';
 import RecallList from '@/components/RecallList.vue';
+import { bottomAt } from '@/composables/fixedAnchor';
 import { useBackLayer } from '@/composables/useBackLayer';
 import { recallDebug } from '@/memory/vector/debug';
 import { recalledItems, recallPhase, recallStatusText } from '@/memory/vector/recallView';
 import { recallButtonRect } from '@/recallQuickReply';
+import { openPageSection } from '@/state/pageFocus';
 import { ui } from '@/state/ui';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 
 const panel = ref<HTMLElement | null>(null);
-const pos = ref({ left: 8, bottom: 96, width: 360 });
+const pos = ref({ left: 8, bottom: '96px', width: 360 });
 
 const items = computed(() => recalledItems(recallDebug));
 const phase = computed(() => recallPhase(recallDebug));
@@ -38,7 +40,7 @@ function place(): void {
   const form = rect ? null : document.getElementById('send_form')?.getBoundingClientRect();
   const left = rect ? Math.min(Math.max(8, rect.left), vw - width - 8) : Math.round((vw - width) / 2);
   const anchorTop = rect?.top ?? (form && form.height > 0 ? form.top : 0);
-  const bottom = anchorTop > 0 ? Math.max(8, vh - anchorTop + 8) : 96;
+  const bottom = bottomAt(anchorTop > 0 ? Math.min(vh, anchorTop) - 8 : vh - 96);
   pos.value = { left, bottom, width };
 }
 
@@ -101,7 +103,7 @@ useBackLayer(() => ui.recallPeekOpen, () => close(true));
     role="dialog"
     aria-label="上次召回"
     tabindex="-1"
-    :style="{ left: `${pos.left}px`, bottom: `${pos.bottom}px`, width: `${pos.width}px` }"
+    :style="{ left: `${pos.left}px`, bottom: pos.bottom, width: `${pos.width}px` }"
   >
     <header class="bbs-recall-peek-head">
       <span class="bbs-recall-peek-title">上次召回<template v-if="phase === 'done'"> · {{ items.length }} 段</template></span>
@@ -109,7 +111,9 @@ useBackLayer(() => ui.recallPeekOpen, () => close(true));
       <IconButton class="bbs-recall-peek-close" icon="close" size="sm" label="关闭" @click="close(true)" />
     </header>
     <div class="bbs-recall-peek-body">
-      <EmptyState v-if="phase === 'none'" compact icon="bookmark" title="暂无召回记录" text="生成回复前自动召回，结果显示在此处。" />
+      <EmptyState v-if="phase === 'none'" compact title="暂无召回记录">
+        <button class="bbs-btn bbs-btn-sm" type="button" @click="openPageSection('settings', 'vector-memory')">召回设置</button>
+      </EmptyState>
       <p v-else class="bbs-recall-peek-status" :class="`is-${phase}`">{{ statusText }}</p>
       <RecallList v-if="items.length" :items="items" />
       <!-- 注入原文:行式折叠(与设置页等处的折叠行同一种),每次打开速览都是收起状态 -->
@@ -117,94 +121,23 @@ useBackLayer(() => ui.recallPeekOpen, () => close(true));
         <summary>注入原文</summary>
         <pre class="bbs-recall-peek-raw">{{ recallDebug.injectedText }}</pre>
       </details>
-      <p class="bbs-recall-peek-hint">检索问题和评分过程见「设置 → 记忆与召回 → 召回调试」。</p>
+      <button v-if="phase !== 'none'" class="bbs-btn bbs-btn-sm bbs-recall-peek-more" type="button" @click="openPageSection('settings', 'recall-debug')">查看召回过程</button>
     </div>
   </div>
 </template>
 
 <style scoped>
-.bbs-recall-peek {
-  position: fixed;
-  z-index: 10000;
-  display: flex;
-  flex-direction: column;
-  max-height: min(60vh, 520px);
-  border: 1px solid var(--bbs-line-strong, var(--bbs-line));
-  border-radius: var(--bbs-radius);
-  background: var(--bbs-surface);
-  color: var(--bbs-ink);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
-  outline: none;
-  overflow: hidden;
-}
-.bbs-recall-peek-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px 6px 14px;
-  border-bottom: 1px solid var(--bbs-line);
-}
-.bbs-recall-peek-title {
-  font-size: var(--bbs-fs-body);
-  font-weight: 600;
-}
-.bbs-recall-peek-time {
-  font-size: var(--bbs-fs-meta);
-  color: var(--bbs-ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-.bbs-recall-peek-close {
-  margin-left: auto;
-}
-.bbs-recall-peek-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 10px 14px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.bbs-recall-peek-status {
-  margin: 0;
-  font-size: var(--bbs-fs-sm);
-  line-height: 1.7;
-  color: var(--bbs-ink-soft);
-}
-.bbs-recall-peek-status.is-failed {
-  color: var(--bbs-danger);
-}
-/* 折叠行在小弹层里收紧一些:字号与正文说明同级,行高仍不低于点按尺寸 */
-.bbs-recall-peek-raw-fold > summary {
-  min-height: var(--bbs-control-h-sm);
-  padding: 4px 0;
-  font-size: var(--bbs-fs-sm);
-  font-weight: 500;
-  color: var(--bbs-ink-soft);
-}
-.bbs-recall-peek-raw {
-  margin: 4px 0 0;
-  max-height: 220px;
-  overflow: auto;
-  padding: 8px 10px;
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-bg);
-  border: 1px solid var(--bbs-line);
-  font: var(--bbs-fs-meta)/1.65 var(--bbs-font-sans);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--bbs-ink-soft);
-}
-.bbs-recall-peek-hint {
-  margin: 0;
-  font-size: var(--bbs-fs-meta);
-  line-height: 1.6;
-  color: var(--bbs-ink-muted);
-}
-@media (max-width: 640px), (pointer: coarse) {
-  .bbs-recall-peek-raw-fold > summary {
-    min-height: 40px;
-  }
-}
+.bbs-recall-peek { position: fixed; z-index: 10000; display: flex; flex-direction: column; max-height: min(60vh, 520px); overflow: hidden; border: .5px solid var(--bbs-line-strong); border-radius: 24px; background: var(--bbs-surface); color: var(--bbs-ink); box-shadow: var(--bbs-float-shadow); outline: none; }
+.bbs-recall-peek-head { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 10px 10px 6px 20px; }
+.bbs-recall-peek-title { font-size: 16px; font-weight: 600; }
+.bbs-recall-peek-time { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
+.bbs-recall-peek-close { margin-left: auto; }
+.bbs-recall-peek-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 4px 20px 18px; overflow-y: auto; }
+.bbs-recall-peek-status { margin: 0; font-size: 14px; line-height: 1.75; color: var(--bbs-ink-soft); }
+.bbs-recall-peek-status.is-failed { color: var(--bbs-danger); }
+/* 折叠行在小弹层里收紧一些,行高仍不低于点按尺寸 */
+.bbs-recall-peek-raw-fold { border-top: .5px solid var(--bbs-line); }
+.bbs-recall-peek-raw-fold > summary { min-height: 44px; padding: 6px 0; font-size: 14px; color: var(--bbs-ink-soft); }
+.bbs-recall-peek-raw { max-height: 220px; margin: 2px 0 6px; padding: 12px 14px; overflow: auto; border-radius: 14px; background: var(--bbs-tint); font: 13px/1.7 var(--bbs-font-sans); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bbs-ink-soft); }
+.bbs-recall-peek-more { align-self: flex-start; }
 </style>

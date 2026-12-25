@@ -28,7 +28,7 @@ async function restore() {
   busy.value = true;
   try {
     const result = await restorePluginHiddenFloors();
-    toast(result.restored ? `已恢复显示 ${result.restored} 层楼。重新启用棱镜宝书后，下次摘要时旧楼层会再按保留窗口隐藏。` : '当前聊天没有棱镜宝书隐藏的楼层。', 'success');
+    toast(result.restored ? `已恢复显示 ${result.restored} 层楼。` : '当前聊天没有棱镜宝书隐藏的楼层。', 'success');
   } catch (e) {
     toast(`恢复显示没有完成：${e instanceof Error ? e.message : String(e)}。可在聊天中用 /unhide 手动恢复。`, 'error');
   } finally {
@@ -40,23 +40,12 @@ async function restore() {
 
 <template>
   <div v-if="hiddenCount" class="bbs-callout is-warning prism-restore-hidden" role="status">
-    <p>当前聊天有 {{ hiddenCount }} 层由棱镜宝书隐藏的旧楼层。停用期间，正文模型看不到这些楼层的原文，也收不到它们的摘要。</p>
-    <button class="bbs-btn bbs-btn-sm" type="button" :disabled="busy" @click="restore">{{ busy ? '正在恢复…' : '恢复显示这些楼层' }}</button>
+    <p>当前聊天有 {{ hiddenCount }} 层旧楼层仍被隐藏，正文模型看不到。</p>
+    <button class="bbs-btn bbs-btn-sm" type="button" :disabled="busy" @click="restore">{{ busy ? '正在恢复…' : '恢复显示' }}</button>
   </div>
 </template>
 
 <style scoped>
-.prism-restore-hidden {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-  margin: 12px 0 0;
-}
-.prism-restore-hidden p {
-  flex: 1 1 260px;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
+.prism-restore-hidden { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 10px 0 0; }
+.prism-restore-hidden p { flex: 1 1 260px; margin: 0; overflow-wrap: anywhere; }
 </style>

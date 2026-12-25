@@ -1,98 +1,126 @@
-/* 棱镜宝书 · 阅读型设计令牌。保留五个主题 ID；所有公共配色由此定义。 */
+/* 棱镜宝书 · 设计令牌。保留五个主题 ID；所有公共配色由此定义，部件只用令牌，不写颜色字面量。
+ *
+ * 主题分两层：
+ *   data-theme  纸色、字色、强调色，每个主题一组；
+ *   data-tone   深底（dark）或浅底（light），决定景上的字、磨砂和影子，由 state/ui.ts 按主题给出。
+ */
 .bbs-root {
-  --bbs-font-sans: 'MiSans','HarmonyOS Sans SC','PingFang SC','Microsoft YaHei',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
-  --bbs-font-reading: 'Noto Serif CJK SC','Source Han Serif SC','Songti SC','STSong','SimSun',serif;
+  --bbs-font-sans: 'MiSans','HarmonyOS Sans SC','PingFang SC','Microsoft YaHei UI','Microsoft YaHei',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+  --bbs-font-reading: 'Noto Serif CJK SC','Noto Serif SC','Source Han Serif SC','Songti SC','STSong','SimSun',serif;
   --bbs-font-mono: 'SF Mono','Cascadia Code',Consolas,monospace;
-  --bbs-radius-win: 18px; --bbs-radius: 12px; --bbs-radius-sm: 8px; --bbs-radius-pill: 999px;
-  --bbs-gap: 20px; --bbs-page-pad: clamp(18px,3vw,32px);
+  /* 圆角：窗口、弹窗、成组的面（设置卡片）、小块、更小的块、胶囊 */
+  --bbs-radius-win: 28px; --bbs-radius-modal: 26px; --bbs-radius-lg: 20px; --bbs-radius: 14px; --bbs-radius-sm: 10px; --bbs-radius-xs: 6px; --bbs-radius-pill: 999px;
+  --bbs-gap: 20px; --bbs-page-pad: 72px;
   --bbs-win-max-w: 1060px; --bbs-win-max-h: 88vh;
-  --bbs-ease: cubic-bezier(.22,.61,.36,1); --bbs-dur: .16s;
-  /* 尺度令牌：新写的样式只用这些值。字号 7 档；间距 4 的倍数；圆角另有 xs；控件与图标按钮高度。 */
-  --bbs-fs-badge: 11px; --bbs-fs-meta: 12px; --bbs-fs-sm: 13px; --bbs-fs-body: 14px; --bbs-fs-title: 16px; --bbs-fs-section: 20px; --bbs-fs-page: 26px;
-  --bbs-space-1: 4px; --bbs-space-2: 8px; --bbs-space-3: 12px; --bbs-space-4: 16px; --bbs-space-5: 20px; --bbs-space-6: 24px; --bbs-space-8: 32px;
-  --bbs-radius-xs: 6px;
-  --bbs-control-h: 36px; --bbs-control-h-sm: 32px; --bbs-icon-btn: 36px;
-  --bbs-card-shadow: none;
-  --bbs-shadow: 0 8px 24px -12px #11182033, 0 2px 6px #11182014;
+  --bbs-ease: cubic-bezier(.22,.61,.36,1); --bbs-spring: cubic-bezier(.34,1.56,.64,1); --bbs-dur: .16s;
+  /* 页头大标题（窄屏小一号）；控件与图标按钮高度（窄屏、触屏加高） */
+  --bbs-fs-page: 38px;
+  --bbs-control-h: 38px; --bbs-control-h-sm: 34px; --bbs-icon-btn: 36px;
   --bbs-orb-shadow: drop-shadow(0 2px 4px #11182026);
+  /* 原生下拉的箭头：中灰，深浅底都看得清 */
+  --bbs-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238089A0' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  /* 七色竖条、白色竖条：一像素宽的小图。现画多色渐变时浏览器第一次要停一下，贴图不会 */
+  --bbs-prism: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAABgCAYAAADcvRh2AAAA6klEQVR4ATSQQW4DMQwDKdpGgCLt4/uYPizpZWPLKumgF2JIUfJiWd8/N+L++0Xc5icBiDAlY8myRLEsznoqa2lr4QTRSoKUtAXuLsuASKopNdBZovGfooHVVIkuqQgNzhSy6JQNSLp66Wy6cik5D3IhINL0gnrJDr62aFLZ3Dow/fjLtA55Ny3XDj2u13VAve3KfGe6Mn05na2TwVlq4+xmiZazXKJ3lroSvgdvYGujvBGlAdxDOTPF6XkD0JfWUiVOL2VPmbbDX9A2wFEWEyseHBuWeLKlSL/PVjSWskERl3ofqz0J3B9/AAAA///NLIZvAAAABklEQVQDAAPVbg9EVGjjAAAAAElFTkSuQmCC);
+  --bbs-prism-white: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAABACAYAAADbER1AAAAAjklEQVR4AVyOwQ3CQBADbacI3rQCdZM/T360QBGwjHVCSDkpljWzq03uj+c5+mzXSL7EJmbm1CaYRCNmCFtajOG2EdaKaoXGlgkGErYb1IAU8WBWuKHVxIsbjP0Y52KbOQnW4FNUpoO1ECxj2xiMZRi/BWurtWlT9rd22bLqRqPseEMV0iuO9+g9ezLb7QsAAP//UQR5ZQAAAAZJREFUAwDPDyo6OnfHmQAAAABJRU5ErkJggg==);
 }
-.bbs-root[data-theme='day'] {
+
+/* —— 浅底：日间、粉彩、木白 —— */
+.bbs-root {
   color-scheme: light;
-  --bbs-bg: #FAF9F6; --bbs-surface: #FFFFFF; --bbs-surface-2: #F0EEE9;
-  --bbs-ink: #272923; --bbs-ink-soft: #62655E; --bbs-ink-muted: #6B6D66;
-  --bbs-accent: #A64E2B; --bbs-accent-soft: #F7EDE5; --bbs-accent-ink: #FFFFFF;
-  --bbs-line: #E7E5DF; --bbs-line-strong: #C6C6BB; --bbs-control-border: #86877E;
-  --bbs-danger: #A73529; --bbs-danger-soft: #F7EAE7; --bbs-danger-ink: #FFFFFF;
-  --bbs-warning: #7C5816; --bbs-warning-soft: #F5EEDC;
-  --bbs-overlay: #11182080;
+  --bbs-tint: rgba(60,66,80,.07); --bbs-tint-2: rgba(60,66,80,.12); --bbs-track: rgba(60,66,80,.2);
+  --bbs-danger: #A73529; --bbs-danger-soft: #F7E6E2;
+  --bbs-warning: #7C5816; --bbs-warning-soft: #F5ECD7;
+  /* 分段选择里浮起的那一项 */
+  --bbs-raised: var(--bbs-surface); --bbs-raised-shadow: 0 1px 4px rgba(0,0,0,.14);
+  --bbs-overlay: rgba(24,30,42,.34);
+  --bbs-shadow: 0 40px 90px -34px rgba(26,34,52,.5), 0 10px 28px -14px rgba(26,34,52,.26);
+  --bbs-float-shadow: 0 18px 44px -18px rgba(26,34,52,.42), 0 4px 14px -6px rgba(26,34,52,.2);
+  /* 磨砂：导航和右上角按钮的底色（后面那块虚化的壁纸画在景里） */
+  --bbs-glass: rgba(255,255,255,.5); --bbs-glass-on: rgba(255,255,255,.86); --bbs-glass-ink: #14161A; --bbs-glass-soft: rgba(20,22,26,.74);
+  --bbs-glass-edge: inset 0 0 0 .5px rgba(255,255,255,.75), inset 0 1px 0 rgba(255,255,255,.8), 0 10px 26px -14px rgba(30,40,60,.4);
+  --bbs-nav-on-edge: 0 0 0 .5px rgba(20,26,40,.08), 0 1px 5px rgba(20,26,40,.17);
+  --bbs-dock: rgba(255,255,255,.97);
+  /* 景上的字 */
+  --bbs-title: #10131A; --bbs-title-soft: rgba(16,19,26,.84); --bbs-title-shadow: 0 0 24px rgba(255,255,255,.75), 0 0 2px rgba(255,255,255,.4);
+}
+/* —— 深底：夜间，以及酒馆是深色时的「跟随 ST」 —— */
+.bbs-root[data-tone='dark'] {
+  color-scheme: dark;
+  --bbs-tint: rgba(150,160,185,.13); --bbs-tint-2: rgba(150,160,185,.2); --bbs-track: rgba(150,160,185,.3);
+  --bbs-danger: #EEA59A; --bbs-danger-soft: #432E2B;
+  --bbs-warning: #DEC18B; --bbs-warning-soft: #3D3525;
+  --bbs-raised: rgba(170,180,205,.24); --bbs-raised-shadow: none;
+  --bbs-overlay: rgba(4,6,11,.5);
+  --bbs-shadow: 0 40px 90px -30px rgba(0,0,0,.72), 0 12px 30px -12px rgba(0,0,0,.4);
+  --bbs-float-shadow: 0 18px 44px -16px rgba(0,0,0,.7), 0 4px 14px -6px rgba(0,0,0,.4);
+  --bbs-glass: rgba(15,20,30,.52); --bbs-glass-on: rgba(255,255,255,.17); --bbs-glass-ink: #F4F5F8; --bbs-glass-soft: rgba(244,245,248,.78);
+  --bbs-glass-edge: inset 0 0 0 .5px rgba(255,255,255,.2), inset 0 1px 0 rgba(255,255,255,.16), 0 10px 30px -12px rgba(0,0,0,.5);
+  --bbs-nav-on-edge: none;
+  --bbs-dock: rgba(26,31,42,.97);
+  --bbs-title: #FFFFFF; --bbs-title-soft: rgba(255,255,255,.88); --bbs-title-shadow: 0 1px 2px rgba(6,10,18,.35), 0 4px 30px rgba(6,10,18,.55);
+  --bbs-prism-white: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAABACAYAAADbER1AAAAAkElEQVR4AWyQyw3DMAxDKe3Qcycp0P2BdJROEIkhlc8hyEWw+URKdpJ8ZxW+GYHPXrrxSgIwZQLBbMInlS4iEdJ4aXNSOR2md4dTFHqm2DsOQKFTdBU1KJkfZ6gP2U31TZ6bEQqo2cqaWkyttTe1NsnhQZJ4vM0pHGowdE9Jv800TNuUqp7791aLv2nJWvHbAAAA///jsrzeAAAABklEQVQDALKFfzv/S7gJAAAAAElFTkSuQmCC);
+}
+
+/* —— 各主题：--bbs-paper 是纸色的三个数，渐变里要按不同透明度用 —— */
+.bbs-root[data-theme='day'] {
+  --bbs-paper: 247,246,242; --bbs-surface: #FFFFFF; --bbs-surface-2: #EDECE7;
+  --bbs-ink: #14161A; --bbs-ink-soft: #484C55; --bbs-ink-muted: #63676F;
+  --bbs-accent: #AF450D; --bbs-accent-soft: rgba(244,122,44,.13); --bbs-fill: #F47A2C; --bbs-accent-ink: #2B0E05;
+  --bbs-line: rgba(30,34,44,.115); --bbs-line-strong: rgba(30,34,44,.28);
 }
 .bbs-root[data-theme='night'] {
-  color-scheme: dark;
-  --bbs-bg: #151A22; --bbs-surface: #1C232D; --bbs-surface-2: #232C38;
-  --bbs-ink: #EDEEEB; --bbs-ink-soft: #C0C5CB; --bbs-ink-muted: #A0A9B6;
-  --bbs-accent: #EDB18D; --bbs-accent-soft: #382D2B; --bbs-accent-ink: #34271F;
-  --bbs-line: #323B47; --bbs-line-strong: #657080; --bbs-control-border: #6E7989;
-  --bbs-danger: #EEA59A; --bbs-danger-soft: #432E2B; --bbs-danger-ink: #2A1A17;
-  --bbs-warning: #DEC18B; --bbs-warning-soft: #3D3525;
-  --bbs-overlay: #080C10AD;
-  --bbs-shadow: 0 8px 24px -12px #00000066, 0 2px 6px #00000026;
+  --bbs-paper: 13,16,24; --bbs-surface: #161A25; --bbs-surface-2: #202532;
+  --bbs-ink: #F4F5F8; --bbs-ink-soft: #C3C8D2; --bbs-ink-muted: #979EAD;
+  --bbs-accent: #FFB184; --bbs-accent-soft: rgba(255,146,82,.15); --bbs-fill: #FF8A45; --bbs-accent-ink: #2B1007;
+  --bbs-line: rgba(232,236,246,.115); --bbs-line-strong: rgba(232,236,246,.28);
 }
-/* 历史 pastel ID 继续可读写：改用暖纸底与低饱和蓝灰，不再铺满粉色。 */
+/* 历史 ID pastel：暖纸底配低饱和的蓝灰 */
 .bbs-root[data-theme='pastel'] {
-  color-scheme: light;
-  --bbs-bg: #F7F5F1; --bbs-surface: #FFFDFA; --bbs-surface-2: #EEEBE5;
-  --bbs-ink: #302F2B; --bbs-ink-soft: #625E55; --bbs-ink-muted: #70695F;
-  --bbs-accent: #596B7B; --bbs-accent-soft: #E9EDF0; --bbs-accent-ink: #FFFFFF;
-  --bbs-line: #E1DDD5; --bbs-line-strong: #B6AFA3; --bbs-control-border: #8A8378;
-  --bbs-danger: #A73529; --bbs-danger-soft: #F7EAE7; --bbs-danger-ink: #FFFFFF;
-  --bbs-warning: #7C5816; --bbs-warning-soft: #F5EEDC;
-  --bbs-overlay: #211F1A80;
+  --bbs-paper: 247,244,239; --bbs-surface: #FFFEFC; --bbs-surface-2: #ECE8E1;
+  --bbs-ink: #211F1B; --bbs-ink-soft: #524E46; --bbs-ink-muted: #6B665C;
+  --bbs-accent: #4B6076; --bbs-accent-soft: rgba(88,116,141,.14); --bbs-fill: #58748D; --bbs-accent-ink: #FFFFFF;
+  --bbs-line: rgba(46,40,30,.12); --bbs-line-strong: rgba(46,40,30,.28);
 }
+/* 历史 ID green：偏冷的白配松绿 */
 .bbs-root[data-theme='green'] {
-  color-scheme: light;
-  --bbs-bg: #F4F6F4; --bbs-surface: #FFFFFF; --bbs-surface-2: #ECEFEC;
-  --bbs-ink: #28312C; --bbs-ink-soft: #56625A; --bbs-ink-muted: #626E65;
-  --bbs-accent: #426E5B; --bbs-accent-soft: #E8F0EB; --bbs-accent-ink: #FFFFFF;
-  --bbs-line: #DCE3DD; --bbs-line-strong: #A9B7AD; --bbs-control-border: #7F8D83;
-  --bbs-danger: #A73529; --bbs-danger-soft: #F7EAE7; --bbs-danger-ink: #FFFFFF;
-  --bbs-warning: #7C5816; --bbs-warning-soft: #F5EEDC;
-  --bbs-overlay: #14201980;
+  --bbs-paper: 244,246,244; --bbs-surface: #FFFFFF; --bbs-surface-2: #E8EDE9;
+  --bbs-ink: #161C18; --bbs-ink-soft: #47534B; --bbs-ink-muted: #5F6B63;
+  --bbs-accent: #2F6A50; --bbs-accent-soft: rgba(63,125,97,.13); --bbs-fill: #3F7D61; --bbs-accent-ink: #FFFFFF;
+  --bbs-line: rgba(22,40,30,.12); --bbs-line-strong: rgba(22,40,30,.28);
 }
-/* 跟随 ST：自定义属性可穿透 shadow 边界，:host 的 all:initial 不会重置它们。
-   宿主颜色优先，回退值与日间一致；不把宿主主题强制改成内置主题。
-   宿主可自定义透明度和任意色值，其最终对比度仍需在实际宿主中验收。 */
+/* 跟随 ST：state/stTheme.ts 把酒馆主题的颜色读出来，叠平透明度、补足对比度，写成 --prism-st-*（在酒馆的 :root 上，会传进来）。
+   还没算出来时用后面的回退值：直接取酒馆的颜色，再不行就和日间一样。 */
 .bbs-root[data-theme='st'] {
-  --bbs-bg: var(--SmartThemeBlurTintColor, #FAF9F6);
-  --bbs-surface: var(--SmartThemeChatTintColor, #FFFFFF);
-  --bbs-surface-2: color-mix(in srgb, var(--SmartThemeChatTintColor, #FFFFFF) 92%, var(--SmartThemeBodyColor, #272923));
-  --bbs-ink: var(--SmartThemeBodyColor, #272923);
-  --bbs-ink-soft: color-mix(in srgb, var(--SmartThemeBodyColor, #272923) 80%, var(--SmartThemeBlurTintColor, #FAF9F6));
-  --bbs-ink-muted: color-mix(in srgb, var(--SmartThemeBodyColor, #272923) 76%, var(--SmartThemeBlurTintColor, #FAF9F6));
-  --bbs-accent: var(--SmartThemeQuoteColor, #A64E2B);
-  --bbs-accent-soft: color-mix(in srgb, var(--SmartThemeQuoteColor, #A64E2B) 12%, var(--SmartThemeChatTintColor, #FFFFFF));
-  --bbs-accent-ink: var(--SmartThemeBlurTintColor, #FFFFFF);
-  --bbs-line: var(--SmartThemeBorderColor, #E7E5DF);
-  --bbs-line-strong: color-mix(in srgb, var(--SmartThemeBorderColor, #E7E5DF) 70%, var(--SmartThemeBodyColor, #272923));
-  /* 输入框、开关等控件的边框，需与底色有 3:1 以上的差别。 */
-  --bbs-control-border: color-mix(in srgb, var(--SmartThemeBorderColor, #E7E5DF) 45%, var(--SmartThemeBodyColor, #272923));
-  /* 危险/警告仍保留各自语义底色，文字以宿主正文为主，兼顾明暗宿主。 */
-  --bbs-danger: color-mix(in srgb, var(--SmartThemeBodyColor, #272923) 80%, #A73529);
-  --bbs-danger-soft: color-mix(in srgb, #A73529 12%, var(--SmartThemeChatTintColor, #FFFFFF));
-  --bbs-danger-ink: var(--SmartThemeBlurTintColor, #FFFFFF);
-  --bbs-warning: color-mix(in srgb, var(--SmartThemeBodyColor, #272923) 80%, #7C5816);
-  --bbs-warning-soft: color-mix(in srgb, #7C5816 12%, var(--SmartThemeChatTintColor, #FFFFFF));
-  --bbs-overlay: #00000073;
-  --bbs-shadow: 0 8px 24px -12px var(--SmartThemeShadowColor, #11182033);
+  --bbs-paper: var(--prism-st-paper, 247,246,242);
+  --bbs-surface: var(--prism-st-surface, var(--SmartThemeChatTintColor, #FFFFFF));
+  --bbs-surface-2: var(--prism-st-surface-2, #EDECE7);
+  --bbs-ink: var(--prism-st-ink, var(--SmartThemeBodyColor, #14161A));
+  --bbs-ink-soft: var(--prism-st-ink-soft, var(--SmartThemeBodyColor, #484C55));
+  --bbs-ink-muted: var(--prism-st-ink-muted, var(--SmartThemeBodyColor, #63676F));
+  --bbs-accent: var(--prism-st-accent, var(--SmartThemeQuoteColor, #AF450D));
+  --bbs-accent-soft: var(--prism-st-accent-soft, rgba(244,122,44,.13));
+  --bbs-fill: var(--prism-st-fill, var(--SmartThemeQuoteColor, #F47A2C));
+  --bbs-accent-ink: var(--prism-st-accent-ink, #2B0E05);
+  --bbs-line: var(--prism-st-line, var(--SmartThemeBorderColor, rgba(30,34,44,.115)));
+  --bbs-line-strong: var(--prism-st-line-strong, rgba(30,34,44,.28));
+  --bbs-tint: var(--prism-st-tint, rgba(60,66,80,.07)); --bbs-tint-2: var(--prism-st-tint-2, rgba(60,66,80,.12)); --bbs-track: var(--prism-st-track, rgba(60,66,80,.2));
+  --bbs-dock: var(--prism-st-dock, rgba(255,255,255,.97));
 }
+.bbs-root[data-theme] { --bbs-bg: rgb(var(--bbs-paper)); }
+
+@media (max-width: 900px) { .bbs-root { --bbs-page-pad: 36px; } }
+@media (max-width: 640px) { .bbs-root { --bbs-page-pad: 22px; --bbs-radius-win: 26px; --bbs-fs-page: 32px; } }
+@media (max-width: 360px) { .bbs-root { --bbs-page-pad: 17px; } }
 /* 窄屏和触屏（含横屏平板）：控件与图标按钮加高，便于点按。 */
 @media (max-width: 640px), (pointer: coarse) {
-  .bbs-root { --bbs-control-h: 40px; --bbs-icon-btn: 40px; }
+  .bbs-root { --bbs-control-h: 42px; --bbs-control-h-sm: 40px; --bbs-icon-btn: 40px; }
 }
-/* 在各主题之后覆盖，避免深色/ST 的高特异性令牌重新开启移动端阴影。 */
+/* 窄屏和触屏不用大块阴影和过渡；写在各主题之后，特异度也盖过它们。 */
 @media (max-width: 640px), (hover: none) and (pointer: coarse) {
   .bbs-root[data-theme] {
-    --bbs-card-shadow: none;
-    --bbs-shadow: none;
+    /* 写成透明的一层而不是 none：各处把它和细边并列写在同一条 box-shadow 里，none 会让整条失效 */
+    --bbs-shadow: 0 0 transparent;
+    --bbs-float-shadow: 0 0 transparent;
     --bbs-orb-shadow: none;
     --bbs-dur: 0s;
   }

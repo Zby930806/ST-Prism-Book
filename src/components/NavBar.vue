@@ -53,25 +53,65 @@ function onNavClick(id: string) {
 </template>
 
 <style scoped>
-/* 列数随注册的页面数变化（不写死列数），各项等宽。 */
-.bbs-nav { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:6px; flex:0 0 auto; padding:9px 24px; background:var(--bbs-bg); }
-.bbs-nav.is-top { border-bottom:1px solid var(--bbs-line); }
-.bbs-nav-item { display:flex; align-items:center; justify-content:center; gap:8px; position:relative; min-width:0; min-height:44px; padding:8px; border:0; border-radius:8px; background:transparent; color:var(--bbs-ink-soft); cursor:pointer; font:500 13px/1.4 var(--bbs-font-sans); }
-.bbs-nav-item:hover { background:var(--bbs-surface-2); color:var(--bbs-ink); }
-.bbs-nav-item.is-active { color:var(--bbs-accent); font-weight:650; }
-.bbs-nav-icon { font-size:19px; }
-.bbs-nav-icon-wrap { position:relative; display:inline-flex; align-items:center; justify-content:center; }
-.bbs-nav-dot { position:absolute; top:-3px; right:-4px; width:6px; height:6px; border-radius:50%; background:var(--bbs-danger); }
-.bbs-nav-dot.is-accent { background:var(--bbs-accent); box-shadow:0 0 0 2px var(--bbs-bg); }
-.bbs-nav-item:focus-visible { outline:2px solid var(--bbs-accent); outline-offset:2px; }
-.bbs-nav.is-bottom { border-top:1px solid var(--bbs-line); padding-bottom:max(8px,env(safe-area-inset-bottom)); }
-.bbs-nav.is-narrow { gap:0; padding:7px 8px; }
-.bbs-nav.is-narrow.is-bottom { padding-bottom:max(9px,env(safe-area-inset-bottom)); }
-.bbs-nav.is-narrow .bbs-nav-item { flex-direction:column; gap:3px; min-height:50px; padding:3px 0; font-size:10px; }
-.bbs-nav.is-narrow .bbs-nav-icon-wrap { width:100%; max-width:42px; height:26px; border-radius:20px; }
-.bbs-nav.is-narrow .is-active .bbs-nav-icon-wrap { background:var(--bbs-accent-soft); }
-.bbs-nav.is-narrow .bbs-nav-icon { font-size:19px; }
-/* 顶部导航：当前页在底边亮一条强调色，比单纯变色更容易看清位置。 */
-.bbs-nav.is-top:not(.is-narrow) .bbs-nav-item.is-active::after { content:''; position:absolute; left:28%; right:28%; bottom:-10px; height:2px; border-radius:2px; background:var(--bbs-accent); }
-.bbs-nav.is-narrow .bbs-nav-item { font-size:11px; }
+/* 一颗悬浮的胶囊：在顶部时浮在题头的景上（后面那块磨砂画在景里，见 scenePaint.ts），在底部时浮在正文上、底色是实的。
+   宽度随内容，项数随注册的页面数变化；窄屏撑满一行，各项等宽。 */
+.bbs-nav {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  display: flex;
+  padding: 4px;
+  border-radius: var(--bbs-radius-pill);
+  box-shadow: var(--bbs-glass-edge);
+  transform: translateX(-50%);
+}
+.bbs-nav.is-top { top: 10px; background: var(--bbs-glass); }
+.bbs-nav.is-bottom { bottom: 18px; background: var(--bbs-dock); }
+
+.bbs-nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--bbs-radius-pill);
+  background: transparent;
+  color: var(--bbs-glass-soft);
+  font: 500 13px/1 var(--bbs-font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  /* 底色和字色立刻变：逐帧渐变要主线程重画，手机上切页会掉帧 */
+  transition: transform .3s var(--bbs-spring);
+}
+.bbs-nav-item:hover { color: var(--bbs-glass-ink); }
+.bbs-nav-item:active { transform: scale(.96); transition-duration: .08s; }
+.bbs-nav-item.is-active { background: var(--bbs-glass-on); color: var(--bbs-glass-ink); font-weight: 600; box-shadow: var(--bbs-nav-on-edge); }
+.bbs-nav.is-bottom .bbs-nav-item.is-active { background: var(--bbs-tint-2); box-shadow: none; }
+.bbs-nav-item:focus-visible { outline: 2px solid var(--bbs-accent); outline-offset: 2px; }
+
+.bbs-nav-icon { font-size: 16px; }
+.bbs-nav-icon-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; }
+.bbs-nav-dot { position: absolute; top: -3px; right: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--bbs-danger); }
+.bbs-nav-dot.is-accent { background: var(--bbs-fill); }
+
+/* 窄窗口：只留文字，八项都放得下。有角标时角标跟在字后面 */
+@media (min-width: 641px) and (max-width: 1000px) {
+  .bbs-nav-icon { display: none; }
+  .bbs-nav-item { padding: 0 11px; gap: 0; }
+  .bbs-nav-icon-wrap { order: 2; }
+  .bbs-nav-dot { top: -9px; right: -7px; }
+}
+
+/* 窄屏：上下图文，撑满一行 */
+.bbs-nav.is-narrow { left: 12px; right: 12px; padding: 5px; border-radius: 30px; transform: none; }
+.bbs-nav.is-narrow.is-top { top: 70px; padding: 4px; border-radius: 26px; }
+.bbs-nav.is-narrow.is-bottom { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+.bbs-nav.is-narrow .bbs-nav-item { flex: 1 1 0; flex-direction: column; gap: 4px; min-height: 50px; padding: 0; border-radius: 25px; font-size: 11px; }
+.bbs-nav.is-narrow.is-top .bbs-nav-item { min-height: 44px; gap: 3px; border-radius: 22px; }
+.bbs-nav.is-narrow .bbs-nav-icon { font-size: 19px; }
+@media (max-width: 360px) { .bbs-nav.is-narrow { left: 8px; right: 8px; } .bbs-nav.is-narrow .bbs-nav-item { font-size: 10.5px; } }
+@media (hover: none) and (pointer: coarse) { .bbs-nav-item { transition: none; } }
 </style>

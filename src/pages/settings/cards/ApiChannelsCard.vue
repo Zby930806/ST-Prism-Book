@@ -3,6 +3,7 @@
 import BbsSelect from '@/components/BbsSelect.vue';
 import Collapsible from '@/components/Collapsible.vue';
 import Icon from '@/components/Icon.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import { apiSettings } from '@/api/settings';
 import { computed, ref } from 'vue';
 import ChannelDialog from './ChannelDialog.vue';
@@ -13,16 +14,17 @@ const channelOptions = computed(() => [
   ...apiSettings.channels.map(c => ({ value: c.id, label: c.name || '未命名渠道' })),
 ]);
 
+const ASSIGN_TIP = '「跟随主 API」使用酒馆当前连接的 API，最大回复和预填充在「摘要设置」里调整。\n副 API 推荐 DeepSeek 或豆包；不推荐 Gemini（安全过滤较严）。';
+
 const dialog = ref<InstanceType<typeof ChannelDialog> | null>(null);
 </script>
 
 <template>
   <Collapsible class="prism-settings-card" title="副 API" :open="false">
-    <p class="prism-card-intro">摘要和总结可分别指定渠道；选择「跟随主 API」时使用酒馆当前连接的 API，请求期间的最大回复和预填充在「摘要设置」中调整。点击渠道可修改或测试。</p>
     <!-- 任务指派 -->
     <div class="bbs-field bbs-assign">
       <div class="bbs-assign-row">
-        <span class="bbs-field-label">摘要使用</span>
+        <span class="bbs-field-label">摘要使用<InfoTip label="摘要和总结使用的 API" :text="ASSIGN_TIP" /></span>
         <BbsSelect v-model="apiSettings.assignments.summary" :options="channelOptions" class="bbs-assign-select" aria-label="摘要使用的渠道" />
       </div>
       <div class="bbs-assign-row">
@@ -30,14 +32,13 @@ const dialog = ref<InstanceType<typeof ChannelDialog> | null>(null);
         <BbsSelect v-model="apiSettings.assignments.resummary" :options="channelOptions" class="bbs-assign-select" aria-label="总结使用的渠道" />
       </div>
     </div>
-    <p class="bbs-field-hint">推荐 DeepSeek 或豆包；不推荐 Gemini（安全过滤较严）。</p>
 
     <hr class="bbs-rule" />
 
     <!-- 渠道:顶部添加按钮 + 紧凑只读列表(点行进弹窗编辑),不再一长列表单平铺 -->
     <div class="bbs-channel-bar">
       <span class="bbs-field-label">渠道</span>
-      <button class="bbs-btn bbs-btn-primary bbs-btn-sm" type="button" @click="dialog?.openNew()">
+      <button class="bbs-btn bbs-btn-sm" type="button" @click="dialog?.openNew()">
         <Icon name="plus" /> 添加渠道
       </button>
     </div>
@@ -51,110 +52,40 @@ const dialog = ref<InstanceType<typeof ChannelDialog> | null>(null);
         </button>
       </li>
     </ul>
-    <p v-else class="bbs-field-hint">暂无渠道。点击「添加渠道」添加摘要和总结使用的 API。</p>
+    <p v-else class="bbs-field-hint">暂无渠道</p>
 
     <ChannelDialog ref="dialog" />
   </Collapsible>
 </template>
 
 <style scoped>
-/* 任务指派 */
-.bbs-assign {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.bbs-assign-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 20px;
-}
-/* 指派下拉:与标签同行,宽度不足时换到下一行;小一号字与其它设置行一致。
-   带上父级选择器是为了压过 BbsSelect 根节点自带的 width:100%——两者同特异度时靠
+/* 任务指派：标签与下拉同行，宽度不足时换到下一行 */
+.bbs-assign { display: flex; flex-direction: column; gap: 10px; }
+.bbs-assign-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
+.bbs-assign-row > .bbs-field-label { flex: 0 0 90px; }
+/* 带上父级选择器是为了压过 BbsSelect 根节点自带的 width:100%——两者同特异度时靠
    样式表先后决定胜负,那取决于打包顺序,不可靠 */
-.bbs-assign-row .bbs-assign-select {
-  flex: 1 1 190px;
-  min-width: 0;
-  max-width: 100%;
-}
-.bbs-assign-select :deep(.bbs-select-trigger) {
-  font-size: 12px;
-}
+.bbs-assign-row .bbs-assign-select { flex: 1 1 190px; min-width: 0; max-width: 100%; }
 
-/* 渠道:紧凑只读列表,每渠道一行,点行进弹窗编辑 */
-.bbs-channel-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.bbs-channel-item {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-}
-/* 行主体:整块可点,左名字右模型 */
-.bbs-channel-open {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 52px;
-  padding: 14px;
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius);
-  background: var(--bbs-surface-2);
-  color: var(--bbs-ink);
-  font-family: var(--bbs-font-sans);
-  cursor: pointer;
-  text-align: left;
-  transition: border-color var(--bbs-dur) var(--bbs-ease), background var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-channel-open:hover {
-  border-color: var(--bbs-accent);
-  background: var(--bbs-surface);
-}
-/* 渠道名:完整显示,允许换行,占据剩余空间 */
-.bbs-channel-item-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 600;
-  word-break: break-word;
-}
-/* 模型名:次要信息,过长则截断,不挤占名字 */
-.bbs-channel-item-model {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 48%;
-  font-size: 12px;
-  color: var(--bbs-ink-muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-@media (max-width: 640px) {
-  .bbs-channel-item-name {
-    font-size: 13px;
-  }
-  .bbs-channel-item-model {
-    font-size: 11px;
-  }
-}
-.prism-channel-edit { flex: 0 0 auto; color: var(--bbs-accent); font-size: 15px; }
-.bbs-channel-list + .bbs-field-hint { margin-top: 12px; }
+/* 渠道：一行一个，点行进弹窗编辑，之间一条细线 */
+.bbs-channel-bar { margin: 0; }
+.bbs-channel-list { margin: 0; padding: 0; list-style: none; }
+.bbs-channel-item { border-top: .5px solid var(--bbs-line); }
+.bbs-channel-list { margin-top: 12px; }
+.bbs-channel-open { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; min-width: 0; min-height: 54px; padding: 10px 0; border: 0; background: transparent; color: var(--bbs-ink); text-align: left; cursor: pointer; }
+.bbs-channel-open:hover .bbs-channel-item-name { color: var(--bbs-accent); }
+/* 渠道名完整显示，允许换行；模型名次要，过长截断，不挤占名字 */
+.bbs-channel-item-name { flex: 1 1 auto; min-width: 0; font-size: 14.5px; font-weight: 500; word-break: break-word; }
+.bbs-channel-item-model { flex: 0 1 auto; min-width: 0; max-width: 48%; overflow: hidden; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; color: var(--bbs-ink-muted); }
+.prism-channel-edit { flex: 0 0 auto; font-size: 15px; color: var(--bbs-ink-muted); }
+.bbs-channel-open:hover .prism-channel-edit { color: var(--bbs-accent); }
+.bbs-field-hint { margin: 12px 0 0; }
 @container prism-settings (max-width: 520px) {
-  .bbs-assign-row { align-items: stretch; flex-direction: column; }
+  .bbs-assign-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .bbs-assign-row > .bbs-field-label { flex: 0 0 auto; }
   .bbs-assign-row .bbs-assign-select { flex: initial; width: 100%; }
-  .bbs-channel-open { flex-wrap: wrap; gap: 6px; }
-  .bbs-channel-item-name { flex-basis: calc(100% - 22px); }
+  .bbs-channel-open { flex-wrap: wrap; gap: 0 8px; }
+  .bbs-channel-item-name { flex-basis: calc(100% - 30px); }
   .bbs-channel-item-model { order: 3; flex-basis: 100%; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 }
 </style>

@@ -160,8 +160,8 @@ export function resolveWorldbookChannel(): ApiChannel {
   const model = typeof channel.model === 'string' ? channel.model.trim() : '';
   if (!urlText || !model) {
     throw new Error(notesMode
-      ? '世界书默认使用札记的 API，但札记的 API 地址或模型名还没有填写。请在「札记 → 独立 API 设置」中填写，或在本页「API 设置」中改用世界书专用 API（不会使用正文或摘要的 API）。'
-      : '请在本页「API 设置」中填写世界书专用 API 的地址和模型名（不会使用正文或摘要的 API）。');
+      ? '还没有填写世界书使用的 API。请在「札记 → 独立 API 设置」中填写，或在「API 设置」中改用世界书专用 API。'
+      : '还没有填写世界书专用 API 的地址和模型名。');
   }
   let url: URL;
   try { url = new URL(urlText); } catch { throw new Error('世界书使用的 API 地址不是有效的网址，请检查「' + worldbookApiPath() + '」。'); }

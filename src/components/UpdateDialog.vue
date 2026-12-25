@@ -33,7 +33,7 @@ const text = computed(() => {
   const source = updateState.line ? LINE_LABEL[updateState.line] : '安装来源';
   return {
     switchButton: spaced(`改从${target}安装…`),
-    unreachable: spaced(`酒馆服务器连不上${source}，没法直接更新。可以改从${target}重新安装最新版本：两边内容相同，聊天记录、记忆和设置都不受影响，之后检查和更新都走${target}。网络恢复后，也可以点「重新检查」再照常更新。`),
+    unreachable: spaced(`酒馆服务器连不上${source}，可以改从${target}安装，内容相同，聊天和设置不受影响。`),
     stillUnreachable: spaced(`酒馆服务器还是连不上${source}，可以改从${target}安装。`),
     changelog: spaced(`在${updateState.changelogUrl.includes('gitee.com') ? '码云' : 'GitHub'}上查看更新记录`),
   };
@@ -44,7 +44,7 @@ const switching = computed(() => {
   const target = LINE_LABEL[updateState.switchTarget];
   return {
     title: spaced(`改用${target}线路`),
-    lead: spaced(`从${target}重新安装棱镜宝书，之后检查和安装更新都走${target}：`),
+    lead: spaced(`从${target}重新安装棱镜宝书，之后都从这里更新：`),
     confirm: spaced(`改用${target}`),
     other: spaced(`改从${LINE_LABEL[otherLine(updateState.switchTarget)]}安装`),
   };
@@ -88,10 +88,10 @@ async function switchTo(target: UpdateLine) {
       <UpdateNotes :notes="updateState.notes" />
       <p v-if="updateState.notesLoading && !updateState.notes.length" class="bbs-field-hint">正在读取更新说明…</p>
       <p v-else-if="!updateState.notes.length" class="bbs-field-hint">
-        没能读取更新说明（可能是网络连不上），不影响更新；更新完成后会显示这次更新的内容。<a v-if="updateState.changelogUrl" :href="updateState.changelogUrl" target="_blank" rel="noopener noreferrer">{{ text.changelog }}</a>
+        没能读取更新说明，不影响更新。<a v-if="updateState.changelogUrl" :href="updateState.changelogUrl" target="_blank" rel="noopener noreferrer">{{ text.changelog }}</a>
       </p>
       <p v-if="updateState.sourceUnreachable" class="bbs-callout is-warning">{{ text.unreachable }}</p>
-      <p v-else class="bbs-field-hint">由酒馆从本扩展的安装来源拉取新版本，完成后自动刷新酒馆页面。聊天记录、记忆和设置都不受影响。</p>
+      <p v-else class="bbs-field-hint">更新后自动刷新酒馆，聊天和设置不受影响。</p>
       <div v-if="updateState.error" class="bbs-callout is-danger" role="alert">{{ updateState.error }}</div>
     </div>
     <template #footer>
@@ -118,12 +118,11 @@ async function switchTo(target: UpdateLine) {
     </template>
   </ModalShell>
 
-  <ModalShell :open="updateState.switchDialogOpen" :title="switching.title" close-label="取消" @close="closeSwitchDialog">
+  <ModalShell :open="updateState.switchDialogOpen" :title="switching.title" tip="GitHub 和码云（国内镜像）内容相同，每次发布同时更新。连不上 GitHub 时用码云。" close-label="取消" @close="closeSwitchDialog">
     <div class="bbs-update" aria-live="polite">
       <p class="bbs-update-lead">{{ switching.lead }}</p>
       <p class="bbs-update-url">{{ LINE_URL[updateState.switchTarget] }}</p>
-      <p class="bbs-field-hint">本扩展在 GitHub 和码云（国内镜像）各有一份，内容相同，每次发布同时更新。国内网络连不上 GitHub 时用码云。</p>
-      <p class="bbs-field-hint">酒馆会先删除现有的安装目录，再从上面的地址下载最新版本，完成后自动刷新酒馆。聊天记录、记忆和设置都保存在酒馆里，不受影响。</p>
+      <p class="bbs-field-hint">会先删除现有的安装目录，再下载最新版本并刷新酒馆。聊天、记忆和设置不受影响。</p>
       <div v-if="updateState.error" class="bbs-callout is-danger" role="alert">{{ updateState.error }}</div>
     </div>
     <template #footer>
@@ -143,7 +142,6 @@ async function switchTo(target: UpdateLine) {
 
   <ModalShell :open="updateState.updatedDialogOpen" :title="`棱镜宝书已更新到 v${updateState.current}`" close-label="知道了" @close="closeUpdatedDialog">
     <div class="bbs-update">
-      <p class="bbs-update-versions">从 v{{ updateState.updatedFrom }} 更新到 v{{ updateState.current }}，这次更新的内容：</p>
       <UpdateNotes :notes="updateState.updatedNotes" />
     </div>
     <template #footer>
@@ -153,19 +151,9 @@ async function switchTo(target: UpdateLine) {
 </template>
 
 <style scoped>
-.bbs-update { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.bbs-update-versions { margin: 0; font-size: 14px; font-weight: 600; color: var(--bbs-ink); }
-.bbs-update-lead { margin: 0; font-size: 13.5px; line-height: 1.7; color: var(--bbs-ink); }
-.bbs-update-url {
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-surface-2);
-  color: var(--bbs-ink);
-  font-family: var(--bbs-font-mono);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-  user-select: all;
-}
+.bbs-update { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.bbs-update-versions { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--bbs-ink); }
+.bbs-update-lead { margin: 0; font-size: 14px; line-height: 1.75; color: var(--bbs-ink); }
+.bbs-update-url { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--bbs-tint); color: var(--bbs-ink); font: 12.5px/1.6 var(--bbs-font-mono); overflow-wrap: anywhere; user-select: all; }
+.bbs-update .bbs-field-hint { margin: 0; }
 </style>

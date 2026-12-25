@@ -10,6 +10,7 @@
 import BbsSelect from '@/components/BbsSelect.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import IconButton from '@/components/IconButton.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import ModalShell from '@/components/ModalShell.vue';
 import { addLifeDetail, removeLifeDetail, updateLifeDetail } from '@/memory/apply';
 import { fmtLifeDetail, lifeDetailSubject } from '@/memory/lifeDetails';
@@ -23,8 +24,7 @@ import { labelSnippet, loadCollapsed, persistCollapsed } from './npcView';
 import { blockLocalNote } from './sendScope';
 
 const props = defineProps<{ protagonistName: string; hasLeaf: boolean }>();
-const localNote = computed(() => blockLocalNote('lifeDetails'));
-const SEND_NOTE = '置顶条目（最多 5 条）始终发送；其余条目每轮补到合计 6 条（置顶多时至少再发 3 条），先发关键词出现在最近正文中的，再用没有关键词的长期条目补足；已过时效的不发送，沉降条目只在出现关键词时发送。';
+const TIP = '摘要记录主角与主要角色明确提到的偏好、习惯和近况。\n置顶条目（最多 5 条）始终发送，其余每轮补到合计 6 条（置顶多时至少再发 3 条），关键词出现在最近正文中的优先；沉降条目只在出现关键词时发送，过了时效的不发送。';
 
 const lifeGroups = computed(() => {
   const pinned: MemLifeDetail[] = [];
@@ -106,9 +106,8 @@ function saveEdit() {
     :count="memory.lifeDetails.length"
     :foldable="foldable"
     :collapsed="collapsed"
-    :warning="localNote"
-    empty-hint="摘要记录主角与主要角色明确提到的偏好、习惯和近况。"
-    :note="localNote ? undefined : SEND_NOTE"
+    :tip="TIP"
+    :warning="blockLocalNote('lifeDetails')"
     @toggle="toggleFold"
   >
     <template #actions>
@@ -131,13 +130,8 @@ function saveEdit() {
         :variant="d.tier"
       >
         <template #actions>
-          <IconButton
-            icon="pin"
-            :pressed="d.tier === 'pinned'"
-            :label="'置顶：' + labelSnippet(d.text)"
-            :title="d.tier === 'pinned' ? '取消置顶' : '置顶（始终发送，最多 5 条）'"
-            @click="togglePin(d)"
-          />
+          <IconButton icon="edit" :label="'编辑生活细节：' + labelSnippet(d.text)" title="编辑" @click="openEdit(d)" />
+          <IconButton icon="trash" tone="danger" :label="'删除生活细节：' + labelSnippet(d.text)" title="删除" @click="remove(d)" />
           <IconButton
             icon="archive"
             :pressed="d.tier === 'archive'"
@@ -145,8 +139,13 @@ function saveEdit() {
             :title="d.tier === 'archive' ? '取消沉降' : '沉降（仅在出现关键词时发送）'"
             @click="toggleArchive(d)"
           />
-          <IconButton icon="edit" :label="'编辑生活细节：' + labelSnippet(d.text)" title="编辑" @click="openEdit(d)" />
-          <IconButton icon="trash" tone="danger" :label="'删除生活细节：' + labelSnippet(d.text)" title="删除" @click="remove(d)" />
+          <IconButton
+            icon="pin"
+            :pressed="d.tier === 'pinned'"
+            :label="'置顶：' + labelSnippet(d.text)"
+            :title="d.tier === 'pinned' ? '取消置顶' : '置顶（始终发送，最多 5 条）'"
+            @click="togglePin(d)"
+          />
         </template>
       </NpcEntry>
     </div>
@@ -162,7 +161,7 @@ function saveEdit() {
     @confirm="confirmRemove"
     @cancel="removing = null"
   >
-    删除「{{ removing ? labelSnippet(removing.text, 24) : '' }}」？这项修改单独保存，重新摘要或重抽后仍然保留。
+    删除「{{ removing ? labelSnippet(removing.text, 24) : '' }}」？重新摘要后也不会恢复。
   </ConfirmDialog>
 
   <ModalShell :open="!!editing" :title="editing?.id ? '编辑生活细节' : '添加生活细节'" @close="cancelEdit">
@@ -172,20 +171,20 @@ function saveEdit() {
         <BbsSelect v-model="editing.subject" :options="subjectOptions" aria-label="生活细节所属人物" />
       </label>
       <label class="bbs-modal-field">
-        <span class="bbs-modal-label">细节内容（此人明确说过或正文揭示的偏好、习惯、近期状态）</span>
-        <textarea v-model="editing.text" v-autosize class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1" placeholder="如：认为煎饼果子不加脆饼就没有灵魂（姓名由所属人物自动显示）"></textarea>
+        <span class="bbs-modal-label">内容</span>
+        <textarea v-model="editing.text" v-autosize class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1" placeholder="偏好、习惯或近况，如：认为煎饼果子不加脆饼就没有灵魂"></textarea>
       </label>
       <label class="bbs-modal-field">
-        <span class="bbs-modal-label">主题标签（可选，1-3 个，斜杠分隔）</span>
-        <input v-model="editing.topics" class="bbs-input" type="text" placeholder="如 饮食/作息/工作" />
+        <span class="bbs-modal-label">主题标签（可选）</span>
+        <input v-model="editing.topics" class="bbs-input" type="text" placeholder="1–3 个，用斜杠分隔，如 饮食/作息" />
       </label>
       <label class="bbs-modal-field">
-        <span class="bbs-modal-label">关键词（可选，用于触发匹配，斜杠分隔）</span>
-        <input v-model="editing.anchors" class="bbs-input" type="text" placeholder="如 香菜/项目/死线" />
+        <span class="bbs-modal-label">关键词（可选）<InfoTip label="关键词" text="出现在最近正文中时，优先发送这一条。" /></span>
+        <input v-model="editing.anchors" class="bbs-input" type="text" placeholder="用斜杠分隔，如 香菜/项目/死线" aria-label="关键词（可选）" />
       </label>
       <label class="bbs-modal-field">
-        <span class="bbs-modal-label">时效（可选，故事内到期时间；长期偏好留空）</span>
-        <input v-model="editing.until" class="bbs-input" type="text" placeholder="如 1988/10/1；留空为长期" />
+        <span class="bbs-modal-label">时效（可选）</span>
+        <input v-model="editing.until" class="bbs-input" type="text" placeholder="故事内的到期时间，如 1988/10/1；留空为长期" />
       </label>
     </template>
     <template #footer>
@@ -196,6 +195,6 @@ function saveEdit() {
 </template>
 
 <style scoped>
-.bbs-life-add { margin-left: auto; }
+.bbs-life-add { margin: 0 -10px 0 auto; }
 .bbs-life-group { display: flex; flex-direction: column; }
 </style>

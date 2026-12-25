@@ -4,6 +4,9 @@
 import EmptyState from '@/components/EmptyState.vue';
 import { RECALL_DONE_NONE_PASSED, RECALL_DONE_OVER_BUDGET, recallDebug, type RecallDebugRerankHit, type RecallDropReason } from '@/memory/vector/debug';
 import { recallPhase, recallStatusText } from '@/memory/vector/recallView';
+import { apiSettings } from '@/api/settings';
+import { openPageSection } from '@/state/pageFocus';
+import { closeBook } from '@/state/ui';
 import { computed } from 'vue';
 
 function fmtRecallTime(at: number): string {
@@ -79,20 +82,17 @@ const rewriteLine = computed(() => {
     ? `；输入 ${s.promptTokens} token，输出 ${s.completionTokens} token` : '';
   const hedged = s.hedged ? '第一次请求 12 秒没有返回，补发了一次，用的是先返回的那次。' : '';
   const route = s.fellBack
-    ? '请求方式设置的是酒馆后端转发；经后端的请求在本次会话里没有走通（酒馆服务器连不上这个地址、迟迟没有返回，或被服务商按来路拒绝），这次的回复由浏览器直连取得。经常这样时，可以把请求方式改回浏览器直连。'
+    ? '酒馆后端转发没有走通，这次改由浏览器直连取得。经常这样时，请把请求方式改回浏览器直连。'
     : s.route === 'backend' ? '请求经酒馆后端转发。' : s.route === 'direct' ? '请求由浏览器直连发出。' : '';
   return `发送 ${s.inputChars} 字，${context}${tokens}。${route}${hedged}`;
 });
 </script>
 
 <template>
-  <EmptyState
-    v-if="!recallDebug.at"
-    compact
-    icon="search"
-    title="暂无召回记录"
-    text="启用向量记忆并生成一次正文后，此处显示查询重写、检索、重排和注入各步骤的结果。"
-  />
+  <EmptyState v-if="!recallDebug.at" compact :title="apiSettings.vector.enabled ? '生成一次正文后，这里显示召回过程' : '向量记忆没有启用，暂无召回记录'">
+    <button v-if="apiSettings.vector.enabled" class="bbs-btn bbs-btn-sm" type="button" @click="closeBook">返回聊天</button>
+    <button v-else class="bbs-btn bbs-btn-sm" type="button" @click="openPageSection('settings', 'vector-memory')">前往向量记忆</button>
+  </EmptyState>
   <div v-else class="bbs-dbg">
     <!-- 状态横幅:左侧圆点按语气配色,右侧时间 -->
     <div class="bbs-dbg-banner" :class="`is-${recallStatusKind}`">
@@ -107,13 +107,13 @@ const rewriteLine = computed(() => {
     <details class="bbs-disclosure bbs-dbg-step">
       <summary>1 · 查询重写<span class="bbs-disclosure-meta">{{ stepMeta(`${recallDebug.queries.length} 条查询`, timings.rewrite) }}</span></summary>
       <p v-if="recallDebug.rewriteStats?.thinking" class="bbs-callout is-warning bbs-dbg-callout">
-        重写模型这次先输出了思考内容{{ recallDebug.rewriteStats.reasoningTokens ? `（${recallDebug.rewriteStats.reasoningTokens} token）` : '' }}，这是重写变慢最常见的原因。可以在「设置 → 向量记忆 → Query 重写」换一个不思考的模型，或在服务商处关闭思考。
+        重写模型先输出了思考内容{{ recallDebug.rewriteStats.reasoningTokens ? `（${recallDebug.rewriteStats.reasoningTokens} token）` : '' }}，所以变慢。请换一个不思考的模型，或在服务商处关闭思考。
       </p>
       <p v-if="rewriteLine" class="bbs-dbg-empty bbs-dbg-note">{{ rewriteLine }}</p>
       <p v-if="recallDebug.intent" class="bbs-dbg-intent">
         <span class="bbs-dbg-tag">INTENT</span><span class="bbs-dbg-intent-text">{{ recallDebug.intent }}</span>
       </p>
-      <p v-else-if="recallDebug.queries.length" class="bbs-dbg-empty bbs-dbg-note">没有可用的 INTENT（缺失或过长），重排改用下列全部检索语句。</p>
+      <p v-else-if="recallDebug.queries.length" class="bbs-dbg-empty bbs-dbg-note">没有可用的 INTENT，重排改用下列全部检索语句。</p>
       <ul v-if="recallDebug.queries.length" class="bbs-dbg-qlist">
         <li v-for="(q, i) in recallDebug.queries" :key="i" class="bbs-dbg-qitem">
           <span class="bbs-dbg-qno">Q{{ i + 1 }}</span><span class="bbs-dbg-qtext">{{ q }}</span>
@@ -152,7 +152,7 @@ const rewriteLine = computed(() => {
           <p class="bbs-dbg-prev">{{ h.preview }}</p>
         </li>
       </ul>
-      <p v-else class="bbs-dbg-empty">无（未启用关键词召回，或当前对话未提到已记录的名字）</p>
+      <p v-else class="bbs-dbg-empty">无</p>
     </details>
 
     <details class="bbs-disclosure bbs-dbg-step">
@@ -174,328 +174,72 @@ const rewriteLine = computed(() => {
           <p class="bbs-dbg-prev">{{ h.preview }}</p>
         </li>
       </ul>
-      <p v-else class="bbs-dbg-empty">无（没有候选）</p>
+      <p v-else class="bbs-dbg-empty">无</p>
     </details>
 
     <details class="bbs-disclosure bbs-dbg-step">
       <summary>5 · 最终注入<span class="bbs-disclosure-meta">{{ recallDebug.injectedText ? '已注入' : '未注入' }}</span></summary>
       <pre v-if="recallDebug.injectedText" class="bbs-dbg-pre">{{ recallDebug.injectedText }}</pre>
-      <p v-else class="bbs-dbg-empty">本轮未注入。</p>
+      <p v-else class="bbs-dbg-empty">无</p>
     </details>
     </div>
   </div>
 </template>
 
 <style scoped>
-/* —— 召回调试:状态横幅 + 步骤分区 + 分数条卡片 —— */
-.bbs-dbg {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
+/* —— 召回调试:结果一行 + 五步逐行展开 —— */
+.bbs-dbg { display: flex; flex-direction: column; }
 
-/* 状态横幅:左色点 + 文案 + 时间 */
-.bbs-dbg-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 9px;
-  padding: 9px 12px;
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-surface-2);
-  border-left: 3px solid var(--bbs-line-strong);
-}
-.bbs-dbg-dot {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--bbs-ink-muted);
-}
-.bbs-dbg-banner.is-ok {
-  border-left-color: var(--bbs-accent);
-}
-.bbs-dbg-banner.is-ok .bbs-dbg-dot {
-  background: var(--bbs-accent);
-}
-.bbs-dbg-banner.is-warn {
-  border-left-color: var(--bbs-warning);
-}
-.bbs-dbg-banner.is-warn .bbs-dbg-dot {
-  background: var(--bbs-warning);
-}
-.bbs-dbg-banner.is-fail {
-  border-left-color: var(--bbs-danger);
-}
-.bbs-dbg-banner.is-fail .bbs-dbg-dot {
-  background: var(--bbs-danger);
-}
-.bbs-dbg-banner.is-pending .bbs-dbg-dot {
-  background: var(--bbs-ink-soft);
-}
-.bbs-dbg-status-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--bbs-ink);
-  word-break: break-word;
-}
-.bbs-dbg-time {
-  flex: 0 0 auto;
-  font-size: 11px;
-  color: var(--bbs-ink-muted);
-  font-variant-numeric: tabular-nums;
-}
+/* 结果：左边一个色点说明语气 */
+.bbs-dbg-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 4px 0 0; }
+.bbs-dbg-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--bbs-ink-muted); transform: translateY(-1px); }
+.bbs-dbg-banner.is-ok .bbs-dbg-dot { background: var(--bbs-fill); }
+.bbs-dbg-banner.is-warn .bbs-dbg-dot { background: var(--bbs-warning); }
+.bbs-dbg-banner.is-fail .bbs-dbg-dot { background: var(--bbs-danger); }
+.bbs-dbg-status-text { flex: 1 1 auto; min-width: 0; font-size: 14.5px; font-weight: 500; color: var(--bbs-ink); word-break: break-word; }
+.bbs-dbg-time { flex: 0 0 auto; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
+/* 各步用时 */
+.bbs-dbg-timing { margin: 4px 0 0; font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
 
-/* 步骤：行式折叠，行间细线；展开内容下方留白 */
-.bbs-dbg-steps {
-  border-top: 1px solid var(--bbs-line);
-}
-.bbs-dbg-step {
-  border-bottom: 1px solid var(--bbs-line);
-}
-.bbs-dbg-step[open] {
-  padding-bottom: 12px;
-}
-
-.bbs-dbg-empty {
-  margin: 0;
-  font-size: 12px;
-  color: var(--bbs-ink-muted);
-}
+.bbs-dbg-steps { margin-top: 14px; }
+.bbs-dbg-step { border-top: .5px solid var(--bbs-line); }
+.bbs-dbg-step[open] { padding-bottom: 14px; }
+.bbs-dbg-empty { margin: 0; font-size: 13px; color: var(--bbs-ink-muted); }
 /* 步骤内的补充说明(没有 INTENT、本轮没有重排):与下方列表留出间距 */
-.bbs-dbg-note {
-  margin-bottom: 10px;
-  line-height: 1.6;
-}
-/* 横幅下的各步用时 */
-.bbs-dbg-timing {
-  margin: -4px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--bbs-ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-/* 重写模型在思考的提醒 */
-.bbs-dbg-callout {
-  margin: 0 0 10px;
-  font-size: 12.5px;
-}
+.bbs-dbg-note { margin-bottom: 10px; line-height: 1.6; }
+.bbs-dbg-callout { margin: 0 0 10px; }
 
-/* 重写:INTENT 高亮 + Q 列表 */
-.bbs-dbg-intent {
-  display: flex;
-  gap: 7px;
-  margin: 0 0 10px;
-  padding: 8px 10px;
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-accent-soft);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.bbs-dbg-intent-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--bbs-ink);
-  word-break: break-word;
-}
-.bbs-dbg-tag {
-  flex: 0 0 auto;
-  align-self: flex-start;
-  padding: 1px 6px;
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-accent);
-  color: var(--bbs-accent-ink);
-  font-family: var(--bbs-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.3px;
-}
-.bbs-dbg-qlist {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.bbs-dbg-qitem {
-  display: flex;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--bbs-ink);
-}
-.bbs-dbg-qno {
-  flex: 0 0 auto;
-  min-width: 22px;
-  font-family: var(--bbs-font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--bbs-accent);
-}
-.bbs-dbg-qtext {
-  flex: 1 1 auto;
-  min-width: 0;
-  word-break: break-word;
-}
+/* 重写:INTENT + Q 列表 */
+.bbs-dbg-intent, .bbs-dbg-qitem { display: flex; align-items: baseline; gap: 12px; font-size: 14px; line-height: 1.7; color: var(--bbs-ink); }
+.bbs-dbg-intent { margin: 0 0 6px; }
+.bbs-dbg-tag, .bbs-dbg-qno { flex: 0 0 52px; font: 12px/1.6 var(--bbs-font-mono); color: var(--bbs-ink-muted); }
+.bbs-dbg-intent-text, .bbs-dbg-qtext { flex: 1 1 auto; min-width: 0; word-break: break-word; }
+.bbs-dbg-qlist { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 
-/* 命中卡片列表:固定高度内滑动,长列表不把折叠区撑得很长。 */
-.bbs-dbg-cards {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 320px;
-  overflow-y: auto;
-}
-.bbs-dbg-card {
-  padding: 8px 10px;
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-surface-2);
-}
-/* 丢弃档：虚线边、透明底、次要色文字；不降整体透明度，保证文字对比度 */
-.bbs-dbg-card.is-dropped {
-  border-style: dashed;
-  background: transparent;
-}
-.bbs-dbg-card.is-dropped :is(.bbs-dbg-prev, .bbs-dbg-num, .bbs-dbg-from) {
-  color: var(--bbs-ink-muted);
-}
-.bbs-dbg-card-top {
-  display: flex;
-  flex-wrap: wrap; /* 标签多时(来源路、原文超出预算)窄屏换行,不把分数挤出卡片 */
-  align-items: center;
-  gap: 4px 8px;
-  margin-bottom: 6px;
-}
-/* 来源 Q 徽标 */
-.bbs-dbg-src {
-  flex: 0 0 auto;
-  min-width: 38px; /* 与楼层号标签等宽,单数 Q 也不至于太窄 */
-  text-align: center;
-  padding: 1px 7px;
-  border-radius: var(--bbs-radius-pill);
-  background: var(--bbs-accent-soft);
-  color: var(--bbs-accent);
-  font-family: var(--bbs-font-mono);
-  font-size: 11px;
-  font-weight: 700;
-}
-/* 来源标记:本聊天楼层号(中性)/ 旧档(描边提示色) */
-.bbs-dbg-from {
-  flex: 0 0 auto;
-  min-width: 38px; /* 楼层号个位数(#5)也不至于太窄,与 Q 标签视觉等宽 */
-  text-align: center;
-  padding: 1px 7px;
-  border-radius: var(--bbs-radius-pill);
-  font-family: var(--bbs-font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--bbs-ink-soft);
-  background: var(--bbs-surface);
-  border: 1px solid var(--bbs-line-strong);
-}
-.bbs-dbg-from.is-bundle {
-  color: var(--bbs-warning);
-  background: var(--bbs-warning-soft);
-  border-color: transparent;
-}
-.bbs-dbg-when {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 11px;
-  color: var(--bbs-ink-soft);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bbs-dbg-num {
-  flex: 0 0 auto;
-  margin-left: auto;
-  font-family: var(--bbs-font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--bbs-ink);
-  font-variant-numeric: tabular-nums;
-}
-/* 分数条:细轨 + 填充;默认强调色,rerank 各档分色 */
-.bbs-dbg-bar {
-  height: 4px;
-  border-radius: var(--bbs-radius-pill);
-  background: var(--bbs-line);
-  overflow: hidden;
-}
-.bbs-dbg-bar > i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--bbs-accent);
-  transition: width var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-dbg-bar.tier-brief > i {
-  background: var(--bbs-ink-soft);
-}
-.bbs-dbg-bar.tier-drop > i {
-  background: var(--bbs-ink-muted);
-}
-.bbs-dbg-bar.tier-cut > i {
-  background: var(--bbs-warning);
-}
-.bbs-dbg-prev {
-  margin: 6px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--bbs-ink-muted);
-  word-break: break-word;
-}
-/* 分档徽标:全文(强调实底)/摘要(中性)/丢弃(描边褪色) */
-.bbs-dbg-tier {
-  flex: 0 0 auto;
-  min-width: 32px;
-  text-align: center;
-  padding: 1px 8px;
-  border-radius: var(--bbs-radius-pill);
-  font-size: 11px;
-  font-weight: 700;
-}
-.bbs-dbg-tier.is-full {
-  color: var(--bbs-accent-ink);
-  background: var(--bbs-accent);
-}
-.bbs-dbg-tier.is-brief {
-  color: var(--bbs-ink-soft);
-  background: var(--bbs-surface);
-  border: 1px solid var(--bbs-line-strong);
-}
-.bbs-dbg-tier.is-drop {
-  color: var(--bbs-ink-muted);
-  background: transparent;
-  border: 1px solid var(--bbs-line);
-}
-/* 超出预算:达标却没放进召回预算,用提示色,和没达标的「丢弃」区分开 */
-.bbs-dbg-tier.is-cut {
-  color: var(--bbs-warning);
-  background: var(--bbs-warning-soft);
-}
+/* 命中列表:固定高度内滑动,长列表不把折叠区撑得很长 */
+.bbs-dbg-cards { max-height: 360px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.bbs-dbg-card { padding: 12px 2px; }
+.bbs-dbg-card + .bbs-dbg-card { border-top: .5px solid var(--bbs-line); }
+.bbs-dbg-card:first-child { padding-top: 2px; }
+.bbs-dbg-card-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-bottom: 6px; font-size: 13px; color: var(--bbs-ink-muted); } /* 标签多时窄屏换行,不把分数挤出去 */
+.bbs-dbg-src { flex: 0 0 auto; }
+.bbs-dbg-from { flex: 0 0 auto; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--bbs-ink); }
+.bbs-dbg-from.is-bundle { color: var(--bbs-warning); }
+.bbs-dbg-when { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bbs-dbg-num { flex: 0 0 auto; margin-left: auto; font: 600 13px/1.6 var(--bbs-font-mono); font-variant-numeric: tabular-nums; color: var(--bbs-ink); }
+/* 分数条:细轨 + 填充;默认强调色,各档分色 */
+.bbs-dbg-bar { height: 3px; overflow: hidden; border-radius: var(--bbs-radius-pill); background: var(--bbs-tint-2); }
+.bbs-dbg-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--bbs-fill); transition: width var(--bbs-dur) var(--bbs-ease); }
+.bbs-dbg-bar.tier-brief > i { background: var(--bbs-ink-soft); }
+.bbs-dbg-bar.tier-drop > i { background: var(--bbs-ink-muted); }
+.bbs-dbg-bar.tier-cut > i { background: var(--bbs-warning); }
+.bbs-dbg-prev { margin: 6px 0 0; font-size: 13.5px; line-height: 1.65; color: var(--bbs-ink-soft); word-break: break-word; }
+/* 分档：全文、摘要、丢弃；超出预算用提示色,和没达标的「丢弃」区分开 */
+.bbs-dbg-tier { flex: 0 0 auto; min-width: 40px; padding: 0 10px; border-radius: var(--bbs-radius-pill); background: var(--bbs-tint); font-size: 12px; line-height: 20px; text-align: center; color: var(--bbs-ink-soft); }
+.bbs-dbg-tier.is-full { background: var(--bbs-accent-soft); font-weight: 600; color: var(--bbs-accent); }
+.bbs-dbg-tier.is-drop { background: transparent; box-shadow: inset 0 0 0 .5px var(--bbs-line-strong); color: var(--bbs-ink-muted); }
+.bbs-dbg-tier.is-cut { background: var(--bbs-warning-soft); color: var(--bbs-warning); }
+.bbs-dbg-card.is-dropped :is(.bbs-dbg-prev, .bbs-dbg-num, .bbs-dbg-from) { color: var(--bbs-ink-muted); }
 /* 注入文本框:等宽、限高滚动 */
-.bbs-dbg-pre {
-  margin: 0;
-  padding: 10px 12px;
-  max-height: 320px;
-  overflow: auto;
-  background: var(--bbs-surface-2);
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius-sm);
-  font-family: var(--bbs-font-mono);
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--bbs-ink);
-}
+.bbs-dbg-pre { max-height: 320px; margin: 0; padding: 14px 16px; overflow: auto; border-radius: var(--bbs-radius); background: var(--bbs-tint); font: 12.5px/1.7 var(--bbs-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bbs-ink); }
 </style>

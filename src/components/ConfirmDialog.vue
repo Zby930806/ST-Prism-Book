@@ -106,12 +106,12 @@ function confirm() {
   z-index: 10002;
 }
 .bbs-modal-confirm {
-  max-width: 380px;
+  max-width: 400px;
 }
 .bbs-confirm-text {
-  margin: 4px 0 0;
-  font-size: 13px;
-  line-height: 1.7;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.75;
   color: var(--bbs-ink-soft);
 }
 .bbs-modal-foot-spacer {

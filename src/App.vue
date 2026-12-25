@@ -3,14 +3,14 @@ import Icon from '@/components/Icon.vue';
 import BrandMark from '@/components/BrandMark.vue';
 import { useDialogFocus } from '@/composables/useDialogFocus';
 import { useBackLayer } from '@/composables/useBackLayer';
-import { PLUGIN_VERSION } from '@/version';
 import NavBar from '@/components/NavBar.vue';
 import FloatingOrb from '@/components/FloatingOrb.vue';
 import RecallPeek from '@/components/RecallPeek.vue';
+import PrismScene from '@/components/PrismScene.vue';
 import UpdateDialog from '@/components/UpdateDialog.vue';
 import { showUpdateDialogOnce, updateState } from '@/memory/update';
 import { getPage } from '@/pages/registry';
-import { closeBook, cycleTheme, lastOpenedAt, modalHost, THEMES, ui } from '@/state/ui';
+import { closeBook, cycleTheme, lastOpenedAt, modalHost, THEMES, tone, ui } from '@/state/ui';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 
 // 题首主题按钮:显示「下一个」主题的图标与名,点击即切换到它
@@ -35,6 +35,35 @@ const navPlacement = computed<'top' | 'bottom'>(() => {
 
 const current = computed(() => getPage(ui.activePage));
 const bodyEl = ref<HTMLElement | null>(null);
+
+// 内容往上滚时,题头的「景」慢慢隐进纸色,顶部的渐隐先到位:大标题滚到导航后面之前,那一条已经是纸色,两处字不会叠在一起。
+// 直接改这两层的透明度,不经过 Vue、也不改窗口上的变量——那样每滚一下整个窗口都要重算样式
+const sceneEl = ref<InstanceType<typeof PrismScene> | null>(null);
+const topFadeEl = ref<HTMLElement | null>(null);
+const FADE = 170;
+let scrolled = 0;
+function onScroll() {
+  const y = Math.min(FADE, bodyEl.value?.scrollTop ?? 0);
+  if (y === scrolled) return;
+  scrolled = y;
+  if (sceneEl.value?.root) sceneEl.value.root.style.opacity = String(1 - y / FADE);
+  // 不降到 0:完全透明的层浏览器会丢掉,第一次露面时要现准备,会停一下
+  if (topFadeEl.value) topFadeEl.value.style.opacity = String(Math.max(.004, Math.min(1, y / 44)));
+}
+watch(() => ui.open, () => { scrolled = 0; });
+
+// 换主题的那一下关掉全部过渡(base.css 的 .is-switching):几百个元素各自渐变会拖慢。
+// 加上、去掉这个类都要重算一遍样式,所以等题头的景重画完再去掉,不挤在一起;窄屏和触屏本来就没有颜色过渡(见 base.css),不必多算
+const switching = ref(false);
+let calm = 0;
+watch(() => ui.theme, () => {
+  if (window.matchMedia('(max-width: 640px), (hover: none) and (pointer: coarse)').matches) return;
+  switching.value = true;
+  clearTimeout(calm);
+  calm = window.setTimeout(() => { switching.value = false; }, 260);
+});
+onUnmounted(() => clearTimeout(calm));
+
 const windowEl = ref<HTMLElement | null>(null);
 const { onDialogKeydown } = useDialogFocus(windowEl, () => ui.open, closeBook);
 // 返回键（安卓返回键、浏览器后退）先关最上层的弹窗、菜单，最后关宝书窗口；全部关掉后恢复浏览器默认行为
@@ -99,7 +128,7 @@ const windowStyle = computed(() => {
 </script>
 
 <template>
-  <div class="bbs-root" :data-theme="ui.theme">
+  <div class="bbs-root" :class="{ 'is-switching': switching }" :data-theme="ui.theme" :data-tone="tone">
     <!-- 弹窗 Teleport 宿主:.bbs-root 直接子级,在 .bbs-body 滚动容器之外。
          各页弹窗 Teleport 到此,避开 iOS「可滚动祖先内 fixed 后代定位错乱」(详见 state/ui.ts)。 -->
     <div ref="modalHost"></div>
@@ -121,7 +150,20 @@ const windowStyle = computed(() => {
              嵌套 Transition 在父子 v-if 同时翻转时,子的 leave 不会触发(实测窗口直接随父被移除,
              无任何动画)。改由遮罩 Transition 的 class 作后代选择器驱动窗口的进出场动画
              (见 <style> 里 .bbs-fade-enter-from/.bbs-fade-leave-to 下的 .bbs-window)。 -->
-        <div ref="windowEl" class="bbs-window" tabindex="-1" @keydown="onDialogKeydown" :style="windowStyle" role="dialog" aria-modal="true" aria-label="棱镜宝书">
+        <div
+          ref="windowEl"
+          class="bbs-window"
+          :class="{ 'has-dock': navPlacement === 'bottom' }"
+          tabindex="-1"
+          :style="windowStyle"
+          role="dialog"
+          aria-modal="true"
+          aria-label="棱镜宝书"
+          @keydown="onDialogKeydown"
+        >
+            <!-- 题头的景,和顶部的一层渐隐(正文从导航下面穿过时不打架) -->
+            <PrismScene ref="sceneEl" :win="windowEl" :tall="current.id === 'summary'" />
+            <div ref="topFadeEl" class="bbs-topfade" aria-hidden="true"></div>
             <!-- 移动端抓手:可下滑关闭 -->
             <div
               v-if="navPlacement !== 'top' || narrowFlag"
@@ -136,9 +178,8 @@ const windowStyle = computed(() => {
 
             <!-- 题首 -->
             <header class="bbs-head">
-              <div class="bbs-brand"><BrandMark :size="36" /><div class="bbs-brand-copy"><span class="bbs-brand-name">棱镜宝书</span><span class="bbs-brand-tagline">PRISM BOOK</span></div></div>
+              <div class="bbs-brand"><BrandMark :size="34" /><span class="bbs-brand-name">棱镜宝书</span></div>
               <div class="bbs-head-actions">
-                <span class="bbs-version">{{ PLUGIN_VERSION }}</span>
                 <button class="bbs-head-btn" type="button" :title="`切换主题:${nextTheme.label}`" :aria-label="`切换主题:${nextTheme.label}`" @click="cycleTheme">
                   <Icon :name="nextTheme.icon" />
                 </button>
@@ -150,7 +191,7 @@ const windowStyle = computed(() => {
 
             <NavBar v-if="navPlacement === 'top'" placement="top" :narrow="narrowFlag" />
 
-            <main ref="bodyEl" class="bbs-body" :aria-label="current.label">
+            <main ref="bodyEl" class="bbs-body" :aria-label="current.label" @scroll.passive="onScroll">
               <Transition name="bbs-page" mode="out-in">
                 <component :is="current.component" :key="current.id" />
               </Transition>
@@ -164,86 +205,102 @@ const windowStyle = computed(() => {
 </template>
 
 <style scoped>
-/* —— 题首：轻量书脊式，品牌退后，让当前阅读内容成为视觉重心 —— */
+/* 题首和导航浮在内容上面:--bbs-head-h 是它们占的高度,各页页头据此往下让;
+   --bbs-dock-h 是底部导航占的高度,内容末尾据此留白。 */
+.bbs-window {
+  --bbs-head-h: 64px;
+  /* 进出场（transform + opacity）与拖动回弹（transform）共用；
+     拖动跟手时由内联 style 的 transition:none 覆盖，松手回弹再走这条。 */
+  transition:
+    transform var(--bbs-dur) var(--bbs-ease),
+    opacity var(--bbs-dur) var(--bbs-ease);
+}
+.bbs-window.has-dock { --bbs-dock-h: 76px; }
+
+/* —— 题首:左边品牌,右边一块磨砂里放按钮。整条不挡点按,只有里面的东西能点 —— */
 .bbs-head {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  left: 0;
+  right: 0;
   display: flex;
-  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 28px;
-  background: var(--bbs-bg);
-  border-bottom: 1px solid var(--bbs-line);
+  padding: 10px 18px;
+  pointer-events: none;
 }
+.bbs-head > * { pointer-events: auto; }
 
 .bbs-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
+  height: 44px;
 }
-
-.bbs-brand-copy {
-  display: flex;
-  flex-direction: row;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-}
-
 .bbs-brand-name {
-  font-family: var(--bbs-font-reading);
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: .08em;
-  color: var(--bbs-ink);
-}
-
-.bbs-brand-tagline {
-  font-size: 9px;
-  letter-spacing: .2em;
-  color: var(--bbs-ink-muted);
+  font: 600 15px/1 var(--bbs-font-sans);
+  letter-spacing: .02em;
+  color: var(--bbs-title);
+  text-shadow: var(--bbs-title-shadow);
 }
 
 .bbs-head-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.bbs-version {
-  margin-right: 6px;
-  padding: 3px 8px;
-  border: 0;
+  padding: 4px;
   border-radius: var(--bbs-radius-pill);
-  font-family: var(--bbs-font-mono);
-  font-size: 10px;
-  color: var(--bbs-ink-muted);
+  background: var(--bbs-glass);
+  box-shadow: var(--bbs-glass-edge);
 }
 
-/* 题首按钮（切换主题、关闭）：圆形、无底色，悬停时显出浅底。与各页的 .bbs-icon-btn 区分。 */
+/* 题首按钮（切换主题、关闭）。与各页的 .bbs-icon-btn 区分。 */
 .bbs-head-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   border: 0;
   border-radius: 50%;
   background: transparent;
-  color: var(--bbs-ink-soft);
+  color: var(--bbs-glass-ink);
   font-size: 17px;
   cursor: pointer;
-  transition:
-    color var(--bbs-dur) var(--bbs-ease),
-    background var(--bbs-dur) var(--bbs-ease);
+  transition: transform .3s var(--bbs-spring), background .15s;
 }
-.bbs-head-btn:hover {
-  color: var(--bbs-ink);
-  background: var(--bbs-surface-2);
-}
+.bbs-head-btn:hover { background: var(--bbs-glass-on); }
+.bbs-head-btn:active { transform: scale(.9); transition-duration: .08s; }
 .bbs-head-btn:focus-visible {
   outline: 2px solid var(--bbs-accent);
   outline-offset: 2px;
+}
+
+/* 顶部的渐隐:随滚动显出来(见 onScroll) */
+.bbs-topfade {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: calc(var(--bbs-head-h) + 40px);
+  pointer-events: none;
+  opacity: .004;
+  will-change: opacity;
+  background: linear-gradient(rgb(var(--bbs-paper)) calc(100% - 68px), rgba(var(--bbs-paper),.86) calc(100% - 42px), rgba(var(--bbs-paper),0));
+}
+/* 底部导航后面的渐隐 */
+.bbs-window.has-dock::after {
+  content: '';
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--bbs-dock-h) + 26px);
+  pointer-events: none;
+  background: linear-gradient(rgba(var(--bbs-paper),0), rgba(var(--bbs-paper),.9) 62%, rgb(var(--bbs-paper)));
 }
 
 /* —— 移动端抓手：桌面隐藏 —— */
@@ -285,41 +342,39 @@ const windowStyle = computed(() => {
   transform: translateY(-6px);
 }
 
-/* 窗口过渡：进出场（transform + opacity）与拖动回弹（transform）共用；
-   拖动跟手时由内联 style 的 transition:none 覆盖，松手回弹再走这条。 */
-.bbs-window {
-  transition:
-    transform var(--bbs-dur) var(--bbs-ease),
-    opacity var(--bbs-dur) var(--bbs-ease);
-}
-
-/* ============ 移动端：保留抓手与真实下拉手势；题首收紧 ============ */
+/* ============ 移动端：保留抓手与真实下拉手势 ============ */
 @media (max-width: 640px) {
+  /* 导航在顶部时占第二行 */
+  .bbs-window { --bbs-head-h: 124px; }
+  .bbs-window.has-dock { --bbs-head-h: 64px; --bbs-dock-h: 84px; }
   .bbs-grabber {
+    position: absolute;
+    z-index: 7;
+    top: 0;
+    left: 0;
+    right: 0;
     display: flex;
-    flex: 0 0 auto;
     align-items: center;
     justify-content: center;
-    height: 18px;
+    height: 20px;
     cursor: grab;
     touch-action: none;
   }
   .bbs-grabber-bar {
-    width: 30px;
-    height: 3px;
+    width: 36px;
+    height: 4px;
     border-radius: var(--bbs-radius-pill);
-    background: var(--bbs-line-strong);
-    opacity: .65;
+    background: var(--bbs-glass-ink);
+    opacity: .4;
   }
-  .bbs-head {
-    padding: 0 16px 9px;
-    border-bottom: 0;
-  }
-  .bbs-brand-copy { gap: 9px; }
-  .bbs-brand-name { font-size: 16px; }
-  .bbs-brand-tagline { font-size: 8px; letter-spacing: .16em; }
-  .bbs-head-actions { gap: 5px; }
-  .bbs-version { display: none; }
+  .bbs-head { padding: 18px 14px 0 18px; }
+  .bbs-head-btn { width: 40px; height: 40px; }
+  .bbs-topfade { height: calc(var(--bbs-head-h) + 34px); }
+  .bbs-window.has-dock::after { height: calc(var(--bbs-dock-h) + 26px + env(safe-area-inset-bottom, 0px)); }
+}
+/* 窄窗口:品牌只留小狐狸,给导航让位 */
+@media (min-width: 641px) and (max-width: 1000px) {
+  .bbs-brand-name { display: none; }
 }
 
 /* 移动端不再滑动整张长内容页或延迟退场；不覆盖 windowStyle 的拖动位移。

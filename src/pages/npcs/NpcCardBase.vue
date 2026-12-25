@@ -15,15 +15,13 @@ const props = defineProps<{
   fields: CardField[] | null;
   hint?: string;
   variant: 'protagonist' | 'main' | 'present' | 'nearby' | 'absent';
-  /** 在场且随行：左缘用强调色 */
-  follow?: boolean;
 }>();
 
 const cardClass = computed(() => {
   switch (props.variant) {
     case 'protagonist': return 'bbs-protagonist';
     case 'main': return 'is-present is-main';
-    case 'present': return props.follow ? 'is-present is-follow' : 'is-present';
+    case 'present': return 'is-present';
     case 'nearby': return 'is-nearby';
     default: return 'is-absent';
   }
@@ -54,33 +52,37 @@ const cardClass = computed(() => {
 </template>
 
 <style scoped>
-.bbs-npc { position: relative; min-width: 0; padding: 17px 18px; border: 1px solid var(--bbs-line); border-radius: 15px; background: var(--bbs-surface); box-shadow: var(--bbs-card-shadow); }
-.bbs-npc.is-present, .bbs-npc.is-nearby { border-left: 3px solid var(--bbs-line-strong); }
-.bbs-npc.is-main, .bbs-npc.is-follow { border-left: 3px solid var(--bbs-accent); }
-.bbs-protagonist { border-left: 3px solid var(--bbs-warning); }
-.bbs-npc.is-absent { background: transparent; box-shadow: none; border-style: dashed; }
+/* 一个人一条：名字当小标题，上面一条细线，不画框。主角的名字大一号；不在场的压暗。 */
+.bbs-npc { min-width: 0; padding: 22px 0 26px; border-top: .5px solid var(--bbs-line); }
 .bbs-npc-body { min-width: 0; }
 /* 名字一块可换行，操作键不换行、贴右；名字只有一行时与按钮垂直居中。 */
-.bbs-npc-head { display: flex; align-items: flex-start; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--bbs-line); margin-bottom: 12px; }
-.bbs-npc-id { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 9px; min-width: 0; min-height: var(--bbs-icon-btn); }
-.bbs-npc-name { font-size: 16px; font-weight: 650; min-width: 0; max-width: 100%; overflow-wrap: anywhere; line-height: 1.5; }
-.bbs-npc-chips { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
-.bbs-npc-gender { padding: 2px 6px; border-radius: 5px; background: var(--bbs-surface-2); color: var(--bbs-ink-muted); font-size: 11px; max-width: 100%; overflow-wrap: anywhere; }
-.bbs-npc-acts { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; flex-shrink: 0; }
-.bbs-npc-fields { display: flex; flex-direction: column; gap: 10px; margin: 0; }
-.bbs-npc-field { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 10px; align-items: baseline; }
-.bbs-npc-field dt { font-size: 11px; font-weight: 500; line-height: 1.7; color: var(--bbs-ink-muted); }
-.bbs-npc-field dd { min-width: 0; margin: 0; font-size: 13px; line-height: 1.75; color: var(--bbs-ink-soft); overflow-wrap: anywhere; white-space: pre-wrap; }
+.bbs-npc-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+.bbs-npc-id { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-width: 0; min-height: var(--bbs-icon-btn); }
+.bbs-npc-name { min-width: 0; max-width: 100%; font: 600 21px/1.45 var(--bbs-font-reading); letter-spacing: .02em; overflow-wrap: anywhere; }
+.bbs-protagonist .bbs-npc-name { font-size: 26px; }
+.bbs-npc.is-absent .bbs-npc-name { color: var(--bbs-ink-soft); }
+.bbs-npc-chips { display: inline-flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
+.bbs-npc-gender { max-width: 100%; font-size: 13px; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
+.bbs-npc-acts { display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px; margin: 0 -10px 0 auto; }
+/* 字段表：标签一列按最宽的那个对齐 */
+.bbs-npc-fields { display: grid; grid-template-columns: minmax(40px, max-content) minmax(0, 1fr); gap: 6px 16px; align-items: baseline; margin: 0; }
+.bbs-npc-field { display: contents; }
+.bbs-npc-field dt { font-size: 13px; line-height: 1.7; color: var(--bbs-ink-muted); }
+.bbs-npc-field dd { min-width: 0; margin: 0; font-size: 14.5px; line-height: 1.75; color: var(--bbs-ink-soft); overflow-wrap: anywhere; white-space: pre-wrap; }
 .bbs-npc-field.f-title dd, .bbs-npc-field.f-rel dd { color: var(--bbs-ink); }
 .bbs-npc-field.f-loc dd.is-follow { color: var(--bbs-accent); }
-.bbs-npc-field.f-loc dd.is-nowhere { color: var(--bbs-ink-muted); font-style: italic; }
-.bbs-npc-mainhint { margin: 4px 0; color: var(--bbs-ink-muted); font-size: 12px; line-height: 1.8; }
-/* 卡片底部一行（如「档案缺：外貌 · 从原文补全」）：与字段表之间留一条细线。 */
-.bbs-npc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--bbs-line); }
-/* 卡片最下方的折叠区块（如对主角的了解）：同样以细线隔开。 */
-.bbs-npc-below { margin-top: 12px; padding-top: 4px; border-top: 1px dashed var(--bbs-line); }
-@media (max-width: 640px) {
-  .bbs-npc { padding: 14px; }
-  .bbs-npc-field { grid-template-columns: 54px minmax(0, 1fr); gap: 8px; }
+.bbs-npc-field.f-loc dd.is-nowhere { color: var(--bbs-ink-muted); }
+.bbs-npc-mainhint { margin: 0; font-size: 13.5px; line-height: 1.75; color: var(--bbs-ink-muted); }
+/* 底部一行（如「档案缺：外貌 · 从原文补全」）和折叠的了解记录 */
+.bbs-npc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.bbs-npc-below { margin-top: 10px; }
+/* 操作键平时不占眼睛：鼠标停在条目上、或键盘走到时才出现；已打开的星标和随行一直显示，触屏全部显示 */
+@media (hover: hover) {
+  .bbs-npc-acts > :deep(.bbs-icon-btn:not(.is-active)) { opacity: 0; }
+  .bbs-npc:hover .bbs-npc-acts > :deep(.bbs-icon-btn), .bbs-npc-acts:focus-within > :deep(.bbs-icon-btn) { opacity: 1; }
+  .bbs-npc:hover .bbs-npc-acts > :deep(.bbs-icon-btn:disabled) { opacity: .45; }
+  .bbs-npc-below :deep(.bbs-fold-actions) { opacity: 0; transition: opacity .15s; }
+  .bbs-npc:hover .bbs-npc-below :deep(.bbs-fold-actions), .bbs-npc-below:focus-within :deep(.bbs-fold-actions) { opacity: 1; }
 }
+@media (max-width: 640px) { .bbs-npc { padding: 18px 0 22px; } }
 </style>

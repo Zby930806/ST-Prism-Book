@@ -3,7 +3,9 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch }
 import OutlineDiscussion from './OutlineDiscussion.vue';
 import BbsSelect from '@/components/BbsSelect.vue';
 import CustomRequestFields from '@/components/CustomRequestFields.vue';
+import EmptyState from '@/components/EmptyState.vue';
 import IconButton from '@/components/IconButton.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import ModalShell from '@/components/ModalShell.vue';
 import { getContext } from '@/st/context';
 import { customRequestIssue } from '@/api/customRequest';
@@ -149,7 +151,7 @@ const stageOverflow = computed(() => {
 });
 const overflowText = computed(() => {
   const list = [...stageOverflow.value].map(([index, over]) => `第 ${index + 1} 阶段多 ${over} 字`);
-  return list.length ? `${list.join('，')}：每个阶段连同整体约束注入正文时不能超过 ${L.injection} 字。草稿可以保存，加入计划前需要精简这些阶段或整体约束。` : '';
+  return list.length ? `${list.join('，')}，加入计划前需要精简（每个阶段连同整体约束不超过 ${L.injection} 字）。` : '';
 });
 /* —— 生成草稿时对模型回复做的调整：只对这份草稿显示 —— */
 const draftWarnings = computed(() => (outlineRun.draftWarnings && outlineRun.draftWarnings.draftId === outlineState.draft?.id ? outlineRun.draftWarnings.items : []));
@@ -157,7 +159,7 @@ function saveDraft() {
   return runAction(async () => {
     requireEditor();
     await saveOutlineDraft(contentForSave(), editBrief.value, expectedRevision.value);
-  }, '草稿已保存。确认加入计划后才会生效。');
+  }, '草稿已保存。');
 }
 function addStage() {
   if (locked.value || !editor.value || editor.value.chapters.length >= 12) return;
@@ -292,6 +294,10 @@ const progressAutoAdvance = computed({
   set: (value: boolean) => saveProgressSetting(value ? { autoAdvance: true, auto: true } : { autoAdvance: false }),
 });
 const autoAdvanceOn = computed(() => outlineSettings.progressCheck.auto && outlineSettings.progressCheck.autoAdvance);
+const stageTip = computed(() => (autoAdvanceOn.value
+  ? '推进条件满足时自动切换到下一阶段，也可以手动切换；最后一个阶段要手动结束。'
+  : '阶段要手动切换。') + '切换只表示规划进度，不表示剧情已经发生。');
+const checkTip = computed(() => `使用规划 API，每次请求一次，发送本阶段上次检查以来的正文和用户原话（至少最近 ${progressMinMessages(outlineSettings.progressCheck.interval)} 条，放不下的较早楼层改用逐楼摘要）。\n手动检查的结果只作提示。打开「满足时自动切换阶段」后，自动检查判定满足时切换到下一阶段。`);
 const progressInterval = ref(outlineSettings.progressCheck.interval);
 watch(() => outlineSettings.progressCheck.interval, value => { progressInterval.value = value; });
 function commitProgressInterval() {
@@ -306,11 +312,7 @@ const PACE_OPTIONS: Array<{ value: OutlinePace; label: string }> = [
   { value: 'normal', label: '适中' },
   { value: 'fast', label: '快' },
 ];
-const PACE_HINT: Record<OutlinePace, string> = {
-  slow: '每轮回复最多推进一个剧情要点，也可以不推进；先把当前场景写充分，回复停在等你回应的地方。',
-  normal: '每轮回复最多推进一到两个剧情要点，不在一轮写完所有要点，回复停在等你回应的地方。',
-  fast: '每轮回复可以推进多个剧情要点，但不在一轮写完整个阶段。',
-};
+const PACE_TIP = '慢：每轮回复最多推进一个剧情要点，也可以不推进，先把当前场景写充分。\n适中：每轮最多推进一到两个剧情要点。\n快：每轮可以推进多个剧情要点，但不在一轮写完整个阶段。\n修改后从下一次生成起生效。';
 function savePace(value: OutlinePace) {
   if (protectedSettings.value || value === outlineSettings.pace) return;
   const previous = outlineSettings.pace;
@@ -453,16 +455,15 @@ async function startAutoGeneration(confirmed = false, fromEmpty = false) {
       <details v-if="outlineRun.error && outlineRun.errorDetail"><summary>技术细节</summary><p>{{ outlineRun.errorDetail }}</p></details>
     </div>
     <p v-if="disabled" class="hint">记忆处于只读保护，暂时不能修改规划。</p>
-    <p v-if="!engineEnabled" class="hint">当前角色未启用棱镜宝书：可查看规划，但不生成，也不注入正文。</p>
+    <p v-if="!engineEnabled" class="hint">当前角色没有启用棱镜宝书，规划不生成，也不注入正文。</p>
 
-    <section v-if="active" class="planner-card planner-active" aria-label="已确认的创作规划">
+    <section v-if="active" class="planner-active" aria-label="已确认的创作规划">
       <header class="planner-active-head">
         <h3>{{ active.content.title }}</h3>
         <span class="planner-state" :class="{ 'is-on': currentStage && engineEnabled && activeCurrent && active.enabled }">{{ !currentStage ? '已结束' : !engineEnabled ? '未启用' : !activeCurrent ? '剧情有改动，已暂停' : active.enabled ? '正在生效' : '已暂停' }}</span>
       </header>
-      <p v-if="!currentStage" class="hint">规划的各阶段均已结束，不再注入正文。</p>
-      <template v-else>
-        <p class="planner-stage-line">第 {{ active.currentChapter + 1 }} / {{ active.content.chapters.length }} 阶段 · {{ currentStage.title }}</p>
+      <template v-if="currentStage">
+        <p class="planner-stage-line">第 {{ active.currentChapter + 1 }} / {{ active.content.chapters.length }} 阶段 · {{ currentStage.title }}<InfoTip label="阶段切换" :text="stageTip" /></p>
         <dl class="planner-stage">
           <div><dt>阶段目标</dt><dd class="plain">{{ currentStage.goal }}</dd></div>
           <div><dt>剧情要点</dt><dd><ul><li v-for="(beat, index) in currentStage.beats" :key="index">{{ beat }}</li></ul></dd></div>
@@ -476,32 +477,32 @@ async function startAutoGeneration(confirmed = false, fromEmpty = false) {
         <button type="button" class="bbs-btn" :disabled="locked || active.currentChapter === 0" @click="moveStage(active.currentChapter - 1)">上一阶段</button>
         <button v-if="currentStage" type="button" class="bbs-btn" :disabled="locked" @click="moveStage(active.currentChapter + 1)">{{ active.currentChapter + 1 === active.content.chapters.length ? '结束规划' : '下一阶段' }}</button>
       </div>
-      <p class="hint">{{ autoAdvanceOn ? '推进条件满足时自动切换到下一阶段，也可手动切换；最后一个阶段需手动结束。切换只表示规划进度，不表示剧情已发生。' : '阶段需手动切换；切换只表示规划进度，不表示剧情已发生。' }}</p>
       <div v-if="autoAdvanced" class="bbs-callout is-success planner-advanced" role="status">
-        <p>第 {{ autoAdvanced.floor }} 楼自动检查判定推进条件已满足，已从第 {{ autoAdvanced.from + 1 }} 阶段切换到第 {{ autoAdvanced.to + 1 }} 阶段「{{ autoAdvanced.title }}」。依据：{{ autoAdvanced.reason || '（未给出依据）' }}</p>
+        <p>第 {{ autoAdvanced.floor }} 楼时推进条件已满足，自动切换到第 {{ autoAdvanced.to + 1 }} 阶段「{{ autoAdvanced.title }}」。依据：{{ autoAdvanced.reason || '（未给出依据）' }}</p>
         <div class="actions">
           <button type="button" class="bbs-btn" :disabled="locked" @click="undoAutoAdvance">退回第 {{ autoAdvanced.from + 1 }} 阶段</button>
         </div>
       </div>
-      <div v-if="currentStage" class="planner-pace">
-        <span class="planner-pace-label">推进节奏</span>
-        <div class="planner-pace-select"><BbsSelect :model-value="outlineSettings.pace" :options="PACE_OPTIONS" aria-label="推进节奏" @update:model-value="savePace" /></div>
-        <p class="hint">{{ PACE_HINT[outlineSettings.pace] }}修改后从下一次生成起生效。</p>
+      <div v-if="currentStage" class="planner-tune">
+        <div class="planner-tune-row">
+          <span>推进节奏<InfoTip label="推进节奏" :text="PACE_TIP" /></span>
+          <div class="planner-pace-select"><BbsSelect :model-value="outlineSettings.pace" :options="PACE_OPTIONS" aria-label="推进节奏" @update:model-value="savePace" /></div>
+        </div>
+        <div class="planner-tune-row">
+          <span>推进条件<InfoTip label="检查推进条件" :text="checkTip" /></span>
+          <button type="button" class="bbs-btn bbs-btn-sm" :disabled="locked || outlineProgress.busy || !engineEnabled || !activeCurrent || !active.enabled" @click="checkProgress">{{ outlineProgress.busy ? '检查中…' : '检查推进条件' }}</button>
+        </div>
+        <!-- 开关写在前面：点整行文字切换的是开关，不是楼数；显示时排到右边 -->
+        <label class="planner-tune-row is-switch">
+          <input v-model="progressAuto" type="checkbox" class="bbs-switch" :disabled="protectedSettings" />
+          <span class="planner-every">每<input v-model.number="progressInterval" class="bbs-input" type="number" min="1" max="20" step="1" aria-label="自动检查间隔（AI 楼数）" :disabled="protectedSettings" @change="commitProgressInterval" />个 AI 楼自动检查</span>
+        </label>
+        <label class="planner-tune-row is-switch" :class="{ 'is-off': !progressAuto }">
+          <input v-model="progressAutoAdvance" type="checkbox" class="bbs-switch" :disabled="protectedSettings" />
+          <span>满足时自动切换阶段</span>
+        </label>
       </div>
       <div v-if="currentStage" class="planner-progress">
-        <div class="actions">
-          <button type="button" class="bbs-btn" :disabled="locked || outlineProgress.busy || !engineEnabled || !activeCurrent || !active.enabled" @click="checkProgress">{{ outlineProgress.busy ? '检查中…' : '检查推进条件' }}</button>
-          <label class="checkbox planner-progress-auto">
-            <input v-model="progressAuto" type="checkbox" class="bbs-switch" :disabled="protectedSettings" />
-            <span>每</span>
-            <input v-model.number="progressInterval" class="bbs-input" type="number" min="1" max="20" step="1" aria-label="自动检查间隔（AI 楼数）" :disabled="protectedSettings" @change="commitProgressInterval" />
-            <span>个 AI 楼自动检查</span>
-          </label>
-          <label class="checkbox planner-progress-auto" :class="{ 'is-off': !progressAuto }">
-            <input v-model="progressAutoAdvance" type="checkbox" class="bbs-switch" :disabled="protectedSettings" />
-            <span>满足时自动切换阶段</span>
-          </label>
-        </div>
         <div v-if="progressShown && outlineProgress.met && !outlineProgress.dismissed" class="bbs-callout is-success" role="status">
           <p>推进条件可能已满足：{{ outlineProgress.reason || '（未给出依据）' }}（第 {{ outlineProgress.floor }} 楼时检查）</p>
           <div class="actions">
@@ -515,10 +516,9 @@ async function startAutoGeneration(confirmed = false, fromEmpty = false) {
           <details v-if="outlineProgress.errorDetail"><summary>技术细节</summary><p>{{ outlineProgress.errorDetail }}</p></details>
         </div>
         <p v-if="outlineProgress.autoNote && progressAuto" class="bbs-callout is-warning" role="status">{{ outlineProgress.autoNote }}</p>
-        <p class="hint">检查使用规划 API，每次请求一次，发送本阶段上次检查以来的正文和用户原话（至少最近 {{ progressMinMessages(outlineSettings.progressCheck.interval) }} 条，放不下的较早楼层改用逐楼摘要）。{{ autoAdvanceOn ? '自动检查判定满足时切换到下一阶段，手动检查的结果只作提示。' : '结果仅作提示，不会自动切换阶段。' }}</p>
       </div>
       <div v-if="confirmation?.kind === 'reconfirm'" class="confirmation">
-        <p>先对照当前剧情看一遍下面的各阶段。确认后会以当前剧情为准，重新启用当前阶段。</p>
+        <p>请先对照当前剧情核对下面的各阶段，确认后重新启用当前阶段。</p>
         <div class="actions"><button type="button" class="bbs-btn bbs-btn-primary" :disabled="locked" @click="confirmReconfirm">已核对，重新启用</button><button type="button" class="bbs-btn" @click="confirmation = null">取消</button></div>
       </div>
       <details class="bbs-disclosure all-stages">
@@ -537,41 +537,37 @@ async function startAutoGeneration(confirmed = false, fromEmpty = false) {
       </details>
     </section>
 
-    <section v-if="!active && !outlineState.draft" class="planner-card planner-quick" aria-label="一键生成规划">
-      <h3>一键生成规划</h3>
-      <p class="hint">无需填写要求。模型根据角色卡、世界书、宝书记忆和最近剧情规划后续 3～6 个阶段，结果先存为草稿，核对并确认加入计划后才生效。</p>
-      <div class="actions">
-        <button type="button" class="bbs-btn bbs-btn-primary" :disabled="!canAutoGenerate" @click="startAutoGeneration(false, true)">{{ autoFromEmpty ? '生成中…' : '一键生成' }}</button>
+    <section v-if="!active && !outlineState.draft" class="planner-quick" aria-label="一键生成规划">
+      <EmptyState compact title="还没有规划">
+        <button type="button" class="bbs-btn bbs-btn-soft" :disabled="!canAutoGenerate" @click="startAutoGeneration(false, true)">{{ autoFromEmpty ? '生成中…' : '一键生成' }}</button>
         <button v-if="autoFromEmpty" type="button" class="bbs-btn" @click="cancelOutline">取消生成</button>
-      </div>
+        <InfoTip v-else label="一键生成" text="模型根据角色卡、世界书、宝书记忆和最近剧情，规划后续 3–6 个阶段，先存为草稿，确认加入计划后才生效。&#10;需要指定发展方向或阶段数时，在下面的「生成规划草稿」里填写要求。" />
+      </EmptyState>
       <p v-if="configurationIssue" class="bbs-callout is-warning">{{ configurationIssue }} <button type="button" class="bbs-btn bbs-btn-sm" @click="showApiSettings">打开规划 API 设置</button></p>
       <pre v-if="autoFromEmpty && outlineRun.draft" class="stream" aria-label="正在生成的草稿">{{ outlineRun.draft }}</pre>
-      <p class="hint">需要指定发展方向或阶段数时，展开下方「生成规划草稿」填写要求。</p>
     </section>
 
     <OutlineDiscussion :disabled="locked" :unsaved="dirty" :configuration-issue="configurationIssue" :api-dirty="apiDirty" @view-draft="showDraftEditor" @open-api="showApiSettings" />
-    <details ref="workbenchEl" class="bbs-disclosure is-card planner-workbench">
-      <summary>{{ active ? '修改或重新生成规划' : '生成规划草稿' }}<span v-if="dirty" class="bbs-disclosure-meta">有未保存的修改</span></summary>
-      <p class="hint">写下你希望故事怎么发展，模型会结合当前剧情给出分阶段的草稿；你可以修改，确认加入计划后才生效。生成规划、注入正文和检查推进条件所用的提示词，可在「设置 → 自定义提示词」中修改。</p>
+    <details ref="workbenchEl" class="bbs-disclosure planner-workbench">
+      <summary><span>{{ active ? '修改或重新生成规划' : '生成规划草稿' }}<InfoTip label="生成规划草稿" text="按填写的要求，结合当前剧情给出分阶段的草稿，可以修改，确认加入计划后才生效。&#10;所用的提示词可在「设置 → 自定义提示词」中修改。" /></span><span v-if="dirty" class="bbs-disclosure-meta">有未保存的修改</span></summary>
       <section class="planner-section" aria-label="生成规划草稿">
         <fieldset :disabled="locked">
-          <label>你希望怎么发展<textarea v-model="brief" class="bbs-input" rows="4" maxlength="8000" placeholder="比如人物关系往哪走、想要的转折、节奏、不想出现的情节……会结合当前剧情来规划。" /></label>
+          <label>希望怎么发展<textarea v-model="brief" class="bbs-input" rows="4" maxlength="8000" placeholder="如：人物关系往哪走、想要的转折、节奏、不想出现的情节" /></label>
           <div class="planner-row">
             <label class="planner-count">分几个阶段（1–12）<input v-model.number="chapterCount" class="bbs-input" type="number" min="1" max="12" step="1" inputmode="numeric" /></label>
             <button type="button" class="bbs-btn bbs-btn-primary" :disabled="!canGenerate" @click="startGeneration()">{{ outlineState.draft || active ? '重新生成规划草稿' : '生成规划草稿' }}</button>
-            <button type="button" class="bbs-btn" :disabled="!canAutoGenerate" @click="startAutoGeneration()">一键生成</button>
+            <span class="planner-auto"><button type="button" class="bbs-btn" :disabled="!canAutoGenerate" @click="startAutoGeneration()">一键生成</button><InfoTip label="一键生成" text="不使用上面的要求和阶段数，由模型根据角色卡、世界书、宝书记忆和最近剧情自行规划 3–6 个阶段。" /></span>
           </div>
-          <p class="hint">「一键生成」不使用上面的要求和阶段数，由模型根据角色卡、世界书、宝书记忆和最近剧情自行规划 3～6 个阶段。</p>
         </fieldset>
         <button v-if="(outlineRun.busy || generating) && !autoFromEmpty" type="button" class="bbs-btn" @click="cancelOutline">取消生成</button>
         <p v-if="configurationIssue" class="bbs-callout is-warning">{{ configurationIssue }} <button type="button" class="bbs-btn bbs-btn-sm" @click="apiOpen = true">打开规划 API 设置</button></p>
-        <p v-if="apiDirty" class="hint">API 设置尚未保存，生成时使用上次保存的设置。</p>
+        <p v-if="apiDirty" class="hint">API 设置还没有保存，生成时仍用上次保存的。</p>
         <div v-if="confirmation?.kind === 'generate'" class="confirmation">
-          <p>重新生成会再请求一次 API。成功后会替换当前草稿（包括没保存的修改），正在用的规划不受影响。</p>
+          <p>会再请求一次 API，成功后替换当前草稿（包括没保存的修改），正在用的规划不受影响。</p>
           <div class="actions"><button type="button" class="bbs-btn bbs-btn-primary" :disabled="!canGenerate" @click="startGeneration(true)">确认重新生成</button><button type="button" class="bbs-btn" @click="confirmation = null">取消</button></div>
         </div>
         <div v-if="confirmation?.kind === 'auto'" class="confirmation">
-          <p>一键生成不使用上面填写的要求，由模型自行规划，会再请求一次 API。成功后会替换当前草稿（包括没保存的修改），正在用的规划不受影响。</p>
+          <p>不使用上面填写的要求，由模型自行规划。会再请求一次 API，成功后替换当前草稿（包括没保存的修改），正在用的规划不受影响。</p>
           <div class="actions"><button type="button" class="bbs-btn bbs-btn-primary" :disabled="!canAutoGenerate" @click="startAutoGeneration(true)">确认一键生成</button><button type="button" class="bbs-btn" @click="confirmation = null">取消</button></div>
         </div>
         <pre v-if="outlineRun.draft && !autoFromEmpty" class="stream" aria-label="正在生成的草稿">{{ outlineRun.draft }}</pre>
@@ -581,13 +577,13 @@ async function startAutoGeneration(confirmed = false, fromEmpty = false) {
         <h3 ref="editorHeading" tabindex="-1">规划草稿 <span class="hint">{{ dirty ? '有未保存的修改' : '已保存，尚未加入计划' }}</span></h3>
         <p v-if="!draftCurrent" class="bbs-callout is-warning">草稿生成后剧情有变动，请核对后重新保存再加入计划。</p>
         <div v-if="draftWarnings.length" class="bbs-callout is-warning" role="status">
-          <p>模型的回复有 {{ draftWarnings.length }} 处不合要求，生成草稿时已自动调整，请核对：</p>
+          <p>模型的回复有 {{ draftWarnings.length }} 处不合要求，已自动调整，请核对：</p>
           <ul><li v-for="(warning, index) in draftWarnings" :key="index">{{ warning }}</li></ul>
         </div>
         <fieldset :disabled="locked">
           <label>规划标题<input v-model="editor.title" class="bbs-input" :maxlength="L.title" /></label>
           <label>整体发展方向<textarea v-model="editor.premise" class="bbs-input" rows="3" :maxlength="L.premise" /></label>
-          <label>整体约束（每行一条）<textarea v-model="editor.constraints" class="bbs-input" rows="3" /></label>
+          <label>整体约束<textarea v-model="editor.constraints" class="bbs-input" rows="3" placeholder="每行一条" /></label>
           <label>当时的要求<textarea v-model="editBrief" class="bbs-input" rows="3" maxlength="8000" /></label>
           <div class="planner-row">
             <label class="planner-stage-pick">编辑哪个阶段<select v-model.number="selectedChapter" class="bbs-input"><option v-for="(stage, index) in editor.chapters" :key="index" :value="index">{{ index + 1 }} · {{ stage.title || '未命名阶段' }}{{ stageOverflow.has(index) ? '（超出注入上限）' : '' }}</option></select></label>
@@ -597,22 +593,20 @@ async function startAutoGeneration(confirmed = false, fromEmpty = false) {
           <div v-if="currentEdit" class="stage-editor">
             <label>阶段标题<input v-model="currentEdit.title" class="bbs-input" :maxlength="L.title" /></label>
             <label>阶段目标<textarea v-model="currentEdit.goal" class="bbs-input" rows="3" :maxlength="L.goal" /></label>
-            <label>剧情要点（每行一条）<textarea v-model="currentEdit.beats" class="bbs-input" rows="5" /></label>
+            <label>剧情要点<textarea v-model="currentEdit.beats" class="bbs-input" rows="5" placeholder="每行一条" /></label>
             <label>发展方式<textarea v-model="currentEdit.approach" class="bbs-input" rows="4" :maxlength="L.approach" /></label>
             <label>推进条件<textarea v-model="currentEdit.exitCriteria" class="bbs-input" rows="3" :maxlength="L.exitCriteria" /></label>
           </div>
           <div class="actions"><button type="button" class="bbs-btn" @click="saveDraft">保存草稿</button><button type="button" class="bbs-btn bbs-btn-primary" @click="requestConfirmation('activate')">确认加入计划</button></div>
         </fieldset>
-        <p v-if="dirty" class="hint">保存修改后才能加入计划。</p>
         <div v-if="confirmation?.kind === 'activate'" class="confirmation">
-          <p>把这份草稿设为当前的创作规划，从第一阶段开始；之前确认的规划会被替换。</p>
+          <p>把这份草稿设为当前规划，从第一阶段开始{{ active ? '，替换之前确认的规划' : '' }}。</p>
           <div class="actions"><button type="button" class="bbs-btn bbs-btn-primary" :disabled="locked || dirty" @click="confirmActivate">加入并启用</button><button type="button" class="bbs-btn" @click="confirmation = null">取消</button></div>
         </div>
       </section>
 
       <details ref="apiEl" class="bbs-disclosure planner-api" :open="apiOpen" @toggle="apiOpen = ($event.target as HTMLDetailsElement).open">
-        <summary>规划 API 设置 <span class="bbs-disclosure-meta">{{ outlineSettings.apiMode === 'notes' ? '用札记的 API' : '专用 API' }}</span></summary>
-        <p class="hint">默认使用札记中填写的 API（无需启用札记功能），也可为规划单独设置。修改后点击保存生效。密钥保存在酒馆的扩展设置（settings.json）中，分享 settings.json 或截图前需删除或遮盖；用「设置备份」导出的文件已去掉密钥。</p>
+        <summary><span>规划 API 设置<InfoTip label="规划 API 设置" text="默认使用札记中填写的 API（不需要启用札记），也可以为规划单独填写。" /></span> <span class="bbs-disclosure-meta">{{ outlineSettings.apiMode === 'notes' ? '用札记的 API' : '专用 API' }}</span></summary>
         <form @submit.prevent="saveApi">
           <fieldset :disabled="locked || protectedSettings">
             <label>用哪个 API<select v-model="apiMode" class="bbs-input" aria-label="API 模式"><option value="notes">用札记的 API（默认）</option><option value="independent">规划专用 API</option></select></label>
@@ -622,16 +616,15 @@ async function startAutoGeneration(confirmed = false, fromEmpty = false) {
               <div class="actions"><button type="button" class="bbs-btn" :disabled="modelsLoading || !apiDraft.url.trim()" @click="pullModels">{{ modelsLoading ? '拉取中…' : '拉取模型列表' }}</button><button v-if="modelsLoading" type="button" class="bbs-btn" @click="cancelModels">取消拉取</button></div>
               <label v-if="models.length">搜索模型<input v-model="modelSearch" class="bbs-input" type="search" /></label>
               <label>从列表选择<select class="bbs-input" aria-label="模型下拉选择" :value="visibleModels.includes(apiDraft.model) ? apiDraft.model : ''" :disabled="!visibleModels.length || modelsLoading" @change="apiDraft.model = ($event.target as HTMLSelectElement).value"><option value="" disabled>{{ models.length ? '选择一个模型' : '先拉取列表，或直接在下面填写' }}</option><option v-for="model in visibleModels" :key="model" :value="model">{{ model }}</option></select></label>
-              <p v-if="matchingModels.length > 200" class="hint">仅显示前 200 个，可通过搜索缩小范围。</p>
+              <p v-if="matchingModels.length > 200" class="hint">匹配到 {{ matchingModels.length }} 个，只显示前 200 个</p>
               <label>模型名<input v-model="apiDraft.model" class="bbs-input" required autocomplete="off" spellcheck="false" /></label>
               <p v-if="modelsMessage" class="hint" role="status">{{ modelsMessage }}</p><p v-if="modelsError" class="bbs-callout is-warning" role="alert">{{ modelsError }}</p>
               <div class="planner-grid">
                 <label>温度<input v-model.number="apiDraft.temperature" class="bbs-input" type="number" required min="0" max="2" step="0.1" /></label>
-                <label>最大输出 tokens<input v-model.number="apiDraft.maxTokens" class="bbs-input" type="number" required min="256" max="65535" step="1" /></label>
+                <label><span>最大输出（tokens）<InfoTip label="最大输出" text="包含思考过程，默认 8000。规划经常被截断时调大；超过模型上限时服务商会报错。" /></span><input v-model.number="apiDraft.maxTokens" class="bbs-input" type="number" required min="256" max="65535" step="1" aria-label="最大输出（tokens）" /></label>
                 <label>超时（秒）<input v-model.number="apiDraft.timeoutSec" class="bbs-input" type="number" required min="10" max="600" step="1" /></label>
               </div>
-              <p class="hint">最大输出默认 8000，思考型模型的思考过程也计入其中。规划经常被截断时调大；超过模型上限时服务商会报错，需按提示调小。</p>
-              <label class="checkbox"><input v-model="apiDraft.stream" type="checkbox" class="bbs-switch" />流式输出</label>
+              <label class="planner-tune-row is-switch"><input v-model="apiDraft.stream" type="checkbox" class="bbs-switch" />流式输出</label>
               <CustomRequestFields v-model:headers="apiDraft.customHeaders" v-model:body="apiDraft.customBody" :disabled="locked || protectedSettings" />
             </template>
             <button type="submit" class="bbs-btn bbs-btn-primary">保存</button>
@@ -640,11 +633,10 @@ async function startAutoGeneration(confirmed = false, fromEmpty = false) {
       </details>
     </details>
 
-    <ModalShell :open="criteriaTarget !== null" title="修改推进条件" @close="closeCriteria">
+    <ModalShell :open="criteriaTarget !== null" title="修改推进条件" tip="写成正文里能看到的具体结果，例如「在档案室找到与来信笔迹一致的署名」。保存后，这一阶段已有的检查结果作废。" @close="closeCriteria">
       <template v-if="criteriaStage && criteriaTarget !== null">
         <p class="bbs-modal-label">第 {{ criteriaTarget + 1 }} 阶段「{{ criteriaStage.title }}」{{ criteriaTarget === active?.currentChapter ? '（当前阶段）' : '' }}</p>
         <textarea v-model="criteriaDraft" class="bbs-input bbs-modal-textarea" rows="4" :maxlength="L.exitCriteria" aria-label="推进条件" :disabled="criteriaSaving" />
-        <p class="hint">写成正文里能看到的具体结果，例如「在档案室找到与来信笔迹一致的署名」。保存后，这一阶段已有的检查结果作废，下次检查按新条件判断。</p>
         <p v-if="criteriaError" class="bbs-callout is-danger" role="alert">{{ criteriaError }}</p>
       </template>
       <template #footer>
@@ -656,65 +648,84 @@ async function startAutoGeneration(confirmed = false, fromEmpty = false) {
 </template>
 
 <style scoped>
-.outline-planner { min-width:0; max-width:100%; margin:6px 0 0; color:var(--bbs-ink); font-size:13px; line-height:1.75; overflow-wrap:anywhere; }
-.outline-planner *, .outline-planner *::before, .outline-planner *::after { box-sizing:border-box; }
-.planner-card { min-width:0; margin:12px 0; padding:16px 18px; background:var(--bbs-surface); border:1px solid var(--bbs-line); border-radius:12px; }
-.planner-active { border-left:3px solid var(--bbs-accent); }
-.planner-active-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
-.planner-state { padding:2px 10px; border-radius:var(--bbs-radius-pill); background:var(--bbs-surface-2); font-size:12px; color:var(--bbs-ink-muted); }
-.planner-state.is-on { background:var(--bbs-accent-soft); color:var(--bbs-accent); }
-.planner-stage-line { margin:6px 0 10px; font-weight:600; color:var(--bbs-ink-soft); }
-.planner-stage { display:grid; gap:10px; margin:0; }
-.planner-stage > div { display:grid; grid-template-columns:72px minmax(0,1fr); gap:10px; }
-.planner-stage dt { font-size:12px; line-height:1.9; color:var(--bbs-ink-muted); }
-.planner-stage dd { margin:0; min-width:0; }
-.planner-stage ul { margin:0; padding-left:18px; }
-.planner-section { margin:12px 0 4px; }
-.planner-section + .planner-section { padding-top:14px; border-top:1px solid var(--bbs-line); }
-.planner-row { display:flex; align-items:flex-end; flex-wrap:wrap; gap:10px 14px; }
-.planner-row .actions { margin:0 0 10px; }
-.planner-count { flex:0 1 180px; }
-.planner-stage-pick { flex:1 1 220px; }
-.planner-row > .bbs-btn { margin-bottom:10px; }
-.planner-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr)); gap:0 12px; }
-.planner-api { margin-top:10px; border-top:1px solid var(--bbs-line); }
-.planner-pace { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:4px; padding-top:8px; border-top:1px dashed var(--bbs-line); }
-.planner-pace-label { font-size:13px; font-weight:600; color:var(--bbs-ink); }
-.planner-pace-select { flex:0 0 auto; min-width:96px; }
-.planner-pace .hint { flex:1 1 100%; margin:0; }
-.planner-progress { margin-top:4px; padding-top:4px; border-top:1px dashed var(--bbs-line); }
-.planner-progress .actions { align-items:center; }
-.outline-planner .planner-progress-auto { margin:0; flex-wrap:wrap; gap:6px; min-height:38px; }
-.outline-planner .planner-progress-auto .bbs-input { width:64px; flex:0 0 64px; min-height:34px; text-align:center; }
-/* 自动检查关闭时,自动切换不起作用:次要色表示停用,仍可直接打开(会一并打开自动检查) */
-.outline-planner .planner-progress-auto.is-off span { color:var(--bbs-ink-muted); }
-.planner-advanced { margin:0; }
-.planner-advanced p { margin:0 0 6px; }
-/* 推进条件后面跟一个小号编辑键:文字占满,编辑键贴在行尾 */
-.planner-criteria { display:flex; align-items:flex-start; gap:6px; }
-.planner-criteria > span { flex:1 1 auto; min-width:0; }
-.planner-criteria .bbs-icon-btn { flex:0 0 auto; margin-top:-4px; }
-.planner-progress .bbs-callout p { margin:0 0 4px; }
-.outline-planner h3 { margin:0; font-size:15px; font-weight:650; }
-.outline-planner h4 { margin:8px 0; font-size:13px; }
-.outline-planner p { margin:8px 0; }
-.outline-planner ul,.outline-planner ol { padding-left:20px; }
-.outline-planner fieldset { min-width:0; margin:0; padding:0; border:0; }
-.outline-planner label { display:flex; flex-direction:column; gap:5px; min-width:0; margin:10px 0; font-size:12.5px; color:var(--bbs-ink-soft); }
-.outline-planner .bbs-input { display:block; width:100%; min-width:0; max-width:100%; min-height:40px; font-size:13px; color:var(--bbs-ink); }
-.outline-planner textarea { resize:vertical; line-height:1.7; font:inherit; }
-.outline-planner .checkbox { flex-direction:row; align-items:center; gap:10px; min-height:40px; }
-.actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
-.outline-planner .bbs-btn { min-width:44px; min-height:38px; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
-.hint { color:var(--bbs-ink-muted); font-size:12.5px; font-weight:400; }
-.feedback { color:var(--bbs-accent); font-size:13px; }
-.feedback p:empty { display:none; }
-.confirmation { padding:10px 14px; margin:12px 0; border-left:2px solid var(--bbs-accent); border-radius:0 8px 8px 0; background:var(--bbs-accent-soft); }
-.stream { white-space:pre-wrap; overflow-wrap:anywhere; max-height:260px; overflow:auto; padding:10px 12px; border-radius:8px; background:var(--bbs-surface-2); font:12px/1.7 var(--bbs-font-mono); }
-.plain { white-space:pre-wrap; }
-.stage-editor { border-top:1px solid var(--bbs-line); margin-top:12px; }
-.stage-list > li + li { border-top:1px solid var(--bbs-line); margin-top:12px; padding-top:6px; }
-.outline-planner :is(button,input,select,textarea,summary,[tabindex="-1"]):focus-visible { outline:2px solid var(--bbs-accent); outline-offset:2px; }
-@media(max-width:480px) { .planner-card { padding:14px; } .planner-stage > div { grid-template-columns:minmax(0,1fr); gap:2px; } }
-@media(max-width:360px) { .planner-card { padding:10px; } .actions { gap:6px; } }
+.outline-planner { min-width: 0; max-width: 100%; color: var(--bbs-ink); font-size: 14.5px; line-height: 1.75; overflow-wrap: anywhere; }
+.outline-planner p { margin: 8px 0; }
+.outline-planner ul, .outline-planner ol { padding-left: 20px; }
+.outline-planner h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.outline-planner h4 { margin: 8px 0; font-size: 15px; font-weight: 600; }
+.hint { font-size: 13px; font-weight: 400; color: var(--bbs-ink-muted); }
+.plain { white-space: pre-wrap; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.outline-planner .bbs-btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.feedback { font-size: 13.5px; color: var(--bbs-ink-soft); }
+.feedback p:empty { display: none; }
+
+/* —— 正在用的规划：标题、当前阶段、几项内容，直接写在纸上 —— */
+.planner-active-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.outline-planner .planner-active-head h3 { font: 600 22px/1.45 var(--bbs-font-reading); letter-spacing: .02em; }
+.planner-state { padding: 0 10px; border-radius: var(--bbs-radius-pill); background: var(--bbs-tint); font-size: 12px; font-weight: 500; line-height: 1.9; color: var(--bbs-ink-soft); }
+.planner-state.is-on { background: var(--bbs-accent-soft); color: var(--bbs-accent); }
+.outline-planner .planner-stage-line { margin: 2px 0 12px; font-size: 14px; color: var(--bbs-ink-soft); }
+.planner-stage { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 8px 20px; align-items: baseline; margin: 0; }
+.planner-stage > div { display: contents; }
+.planner-stage dt { font-size: 13px; color: var(--bbs-ink-muted); }
+.planner-stage dd { min-width: 0; margin: 0; }
+.planner-stage ul { margin: 0; padding-left: 18px; }
+/* 推进条件后面跟一个小号编辑键：文字占满，编辑键贴在行尾 */
+.planner-criteria { display: flex; align-items: flex-start; gap: 6px; }
+.planner-criteria > span { flex: 1 1 auto; min-width: 0; }
+.planner-criteria .bbs-icon-btn { flex: 0 0 auto; margin-top: -3px; }
+.planner-active > .actions { margin: 16px 0; }
+
+/* 调整推进：几行合成一块面，标签在左、控件在右，行与行之间一条细线 */
+.planner-tune { margin: 0 0 14px; padding: 2px 20px; border-radius: var(--bbs-radius-lg); background: var(--bbs-surface); }
+.outline-planner .planner-tune-row { display: flex; flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 6px 16px; min-width: 0; min-height: 54px; margin: 0; padding: 7px 0; font-size: 14.5px; color: var(--bbs-ink); }
+.planner-tune-row + .planner-tune-row { border-top: .5px solid var(--bbs-line); }
+.outline-planner .planner-tune-row.is-switch { flex-flow: row-reverse nowrap; cursor: pointer; }
+.planner-tune-row.is-off > span { color: var(--bbs-ink-muted); }
+.planner-pace-select { flex: 0 0 auto; min-width: 104px; }
+.planner-every { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.outline-planner .planner-every .bbs-input { flex: 0 0 64px; width: 64px; min-height: 36px; padding: 4px 8px; text-align: center; }
+.planner-progress .bbs-callout p, .planner-advanced p { margin: 0 0 8px; }
+.planner-progress .actions, .planner-advanced .actions { margin: 0; }
+
+.all-stages { border-top: .5px solid var(--bbs-line); }
+.stage-list { margin: 14px 0 0; }
+.stage-list > li + li { margin-top: 14px; padding-top: 8px; border-top: .5px solid var(--bbs-line); }
+.stage-list strong { font-weight: 400; color: var(--bbs-ink-muted); }
+
+/* —— 还没有规划 —— */
+.planner-quick { padding-bottom: 8px; }
+
+/* —— 生成与修改：要填的都在这块面里 —— */
+.planner-workbench { margin-top: 18px; padding: 2px 20px; border-radius: var(--bbs-radius-lg); background: var(--bbs-surface); }
+.planner-workbench > summary { min-height: 56px; font-size: 15px; }
+.planner-workbench[open] { padding-bottom: 12px; }
+.planner-section + .planner-section { margin-top: 18px; padding-top: 18px; border-top: .5px solid var(--bbs-line); }
+.planner-section > h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.outline-planner fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.outline-planner label:not(.planner-tune-row) { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 12px 0; font-size: 13px; color: var(--bbs-ink-soft); }
+.planner-section:first-of-type fieldset > label:first-child { margin-top: 0; }
+.outline-planner .bbs-input { max-width: 100%; font-size: 14px; }
+.outline-planner textarea { line-height: 1.75; }
+.planner-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+.planner-row > * { margin-bottom: 12px; }
+.planner-row .actions { margin: 0 0 12px; }
+.outline-planner .planner-row > label { margin-top: 0; }
+.planner-count { flex: 0 1 180px; }
+.planner-stage-pick { flex: 1 1 220px; }
+.planner-auto { display: inline-flex; align-items: center; }
+.planner-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,140px),1fr)); align-items: end; gap: 0 12px; }
+.stage-editor { margin-top: 6px; border-top: .5px solid var(--bbs-line); }
+.planner-api { margin-top: 12px; border-top: .5px solid var(--bbs-line); }
+.confirmation { margin: 12px 0; padding: 14px 16px; border-radius: var(--bbs-radius); background: var(--bbs-accent-soft); }
+.confirmation p { margin: 0; }
+.confirmation .actions { margin: 10px 0 0; }
+.stream { max-height: 260px; margin: 12px 0; padding: 14px 16px; overflow: auto; border-radius: var(--bbs-radius); background: var(--bbs-tint); font: 12.5px/1.75 var(--bbs-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.outline-planner [tabindex="-1"]:focus-visible { outline: 2px solid var(--bbs-accent); outline-offset: 2px; }
+@media (max-width: 640px) { .planner-tune, .planner-workbench { padding-right: 16px; padding-left: 16px; } }
+@media (max-width: 480px) {
+  .planner-stage { grid-template-columns: minmax(0,1fr); gap: 0; }
+  .planner-stage dd + dt, .planner-stage > div + div dt { margin-top: 8px; }
+}
 </style>

@@ -154,8 +154,8 @@ export function resolveOutlineChannel(): ApiChannel {
   const model = typeof channel.model === 'string' ? channel.model.trim() : '';
   if (!urlText || !model) {
     throw new Error(outlineSettings.apiMode === 'notes'
-      ? '大纲默认用札记的 API，但札记还没填好地址和模型。请到「札记 → 独立 API 设置」里填写，或在下方「规划 API 设置」改用专用 API（不会改用正文或摘要的 API）。'
-      : '请在下方「规划 API 设置」里填写专用 API 的地址和模型（不会改用正文或摘要的 API）。');
+      ? '还没有填写规划使用的 API。请在「札记 → 独立 API 设置」中填写，或在「规划 API 设置」中改用专用 API。'
+      : '还没有填写规划专用 API 的地址和模型名。');
   }
   let url: URL;
   try { url = new URL(urlText); } catch { throw new Error('规划用的 API 地址不是有效的网址。'); }

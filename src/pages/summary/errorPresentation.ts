@@ -13,8 +13,8 @@ export interface SummaryFailureInfo {
   detail: string;
 }
 
-const RECOVERY = '没有摘要的楼层，点上方的「补摘」或在「未摘要楼层」里点楼层号重试；已有摘要想重做，在设置里打开楼层面板，到那一楼重新生成。无需全部重新摘要，反复失败可以换个模型，或展开原因反馈。';
-const MERGE_RECOVERY = '重新批量补摘会从这组楼层继续；反复失败可以在批量补摘的确认框中调小「每次合并的楼层数」，或改用「全部逐层摘要」。';
+const RECOVERY = '没有摘要的楼层可以补摘重试，已有摘要的在那一楼的楼层面板里重新生成，无需全部重新摘要。反复失败时换个模型，或展开原因反馈。';
+const MERGE_RECOVERY = '重新补摘会从这组楼层继续。反复失败时，在批量补摘里调小「每次合并的楼层数」，或改用「全部逐层摘要」。';
 
 /** 批量补摘「较早楼层合并摘要」未通过校验的原因。 */
 function mergeReason(error: string): string {

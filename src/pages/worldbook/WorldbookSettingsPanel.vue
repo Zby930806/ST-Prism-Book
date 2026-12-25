@@ -4,6 +4,7 @@ import { computed, nextTick, reactive, ref, watch } from 'vue';
 import BbsSelect from '@/components/BbsSelect.vue';
 import CustomRequestFields from '@/components/CustomRequestFields.vue';
 import Icon from '@/components/Icon.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import SegmentedControl from '@/components/SegmentedControl.vue';
 import { customRequestIssue } from '@/api/customRequest';
 import type { ApiChannel } from '@/api/settings';
@@ -21,7 +22,7 @@ import { setCursor, worldbookState, worldbookWriteIssue } from '@/worldbook/stor
 import { cursorBefore, newAiFloors } from '@/worldbook/source';
 import type { WorldbookPermission, WorldbookSettings } from '@/worldbook/types';
 
-const props = defineProps<{ locked: boolean; nextRead: string }>();
+const props = defineProps<{ locked: boolean }>();
 const copy = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const errorText = (e: unknown) => (e instanceof Error ? e.message : '操作没有完成，请重试。');
 const feedbackAt = ref('');
@@ -122,10 +123,11 @@ const autoHint = computed(() => {
   if (config) return '自动建议不会运行：' + config;
   const pending = pendingCount();
   if (pending) return autoPauseNote(pending);
-  return '上次读取后新增 ' + aiSinceCursor.value + ' 个 AI 楼层，满 ' + worldbookSettings.auto.interval + ' 个时，在正文生成结束后自动生成一次建议。';
+  return '上次读取后新增 ' + aiSinceCursor.value + ' 个 AI 楼层，满 ' + worldbookSettings.auto.interval + ' 个时自动生成。';
 });
 
-const permissionOptions = PERMISSIONS.map(p => ({ value: p.value, label: p.label, hint: p.hint }));
+const permissionOptions = PERMISSIONS.map(p => ({ value: p.value, label: p.label }));
+const permissionTip = PERMISSIONS.map(p => p.label + '：' + p.hint).join('\n') + '\n超出权限的建议在生成时丢弃，「提醒」只显示、不写入。';
 function changePermission(value: WorldbookPermission) {
   if (value === worldbookSettings.permission) return;
   save('permission', s => { s.permission = value; }, '修改权限已改为「' + PERMISSIONS.find(p => p.value === value)!.label + '」。已生成的建议在应用时按新的权限核对。');
@@ -171,8 +173,7 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
     <p v-if="worldbookSettingsIssue" class="bbs-callout is-danger" role="alert">{{ worldbookSettingsIssue }}</p>
 
     <details ref="apiPanel" class="bbs-disclosure" :open="apiOpen" @toggle="apiOpen = ($event.target as HTMLDetailsElement).open">
-      <summary>API 设置 <span class="bbs-disclosure-meta">{{ apiMeta }}</span></summary>
-      <p class="bbs-field-hint">默认使用札记中填写的 API（不需要启用札记），也可为世界书单独设置。不会使用正文或摘要的 API。密钥保存在酒馆的扩展设置（settings.json）中，分享 settings.json 或截图前需删除或遮盖；用「设置备份」导出的文件已去掉密钥。</p>
+      <summary><span>API 设置<InfoTip label="世界书的 API" text="默认使用札记中填写的 API（不需要启用札记），也可以单独填写。不使用正文或摘要的 API。" /></span> <span class="bbs-disclosure-meta">{{ apiMeta }}</span></summary>
       <form class="wb-form" @submit.prevent="saveApi">
         <fieldset :disabled="locked || protectedSettings">
           <div class="wb-field">
@@ -180,7 +181,7 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
             <BbsSelect v-model="apiMode" :options="modeOptions" aria-label="世界书使用的 API" />
           </div>
           <div v-if="apiMode === 'notes'" class="wb-notes-api">
-            <span>{{ notesModel ? '札记的 API：' + notesModel : '札记的 API 还没有填写地址和模型名。' }}</span>
+            <span>{{ notesModel ? '札记的 API：' + notesModel : '札记的 API 还没有填写' }}</span>
             <button type="button" class="bbs-btn bbs-btn-sm" @click="goNotesApi"><Icon name="notes" />前往札记设置</button>
           </div>
           <template v-else>
@@ -195,8 +196,8 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
               <span class="wb-field-label">从列表选择</span>
               <BbsSelect :model-value="visibleModels.includes(apiDraft.model) ? apiDraft.model : ''" :options="modelOptions" aria-label="世界书模型列表" @update:model-value="apiDraft.model = $event" />
             </div>
-            <p v-if="matchingModels.length > 200" class="bbs-field-hint">匹配到 {{ matchingModels.length }} 个，仅显示前 200 个，可通过搜索缩小范围。</p>
-            <label class="wb-field">模型名<input v-model="apiDraft.model" class="bbs-input" autocomplete="off" spellcheck="false" placeholder="也可填写服务商提供的模型名" /></label>
+            <p v-if="matchingModels.length > 200" class="bbs-field-hint">匹配到 {{ matchingModels.length }} 个，只显示前 200 个</p>
+            <label class="wb-field">模型名<input v-model="apiDraft.model" class="bbs-input" autocomplete="off" spellcheck="false" placeholder="服务商给的模型名" /></label>
             <p v-if="modelsMessage" class="bbs-field-hint" role="status">{{ modelsMessage }}</p>
             <p v-if="modelsError" class="bbs-callout is-warning" role="alert">{{ modelsError }}</p>
             <div class="wb-grid">
@@ -204,13 +205,13 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
               <label class="wb-field">最大输出（tokens）<input v-model.number="apiDraft.maxTokens" class="bbs-input" type="number" min="256" max="65535" step="1" inputmode="numeric" /></label>
               <label class="wb-field">超时（秒）<input v-model.number="apiDraft.timeoutSec" class="bbs-input" type="number" min="10" max="600" step="1" inputmode="numeric" /></label>
             </div>
-            <label class="wb-switch-row"><span><strong>流式输出</strong><small>接口不支持时关闭。</small></span><input v-model="apiDraft.stream" type="checkbox" class="bbs-switch" aria-label="世界书 API 流式输出" /></label>
+            <label class="wb-switch-row"><strong>流式输出<InfoTip label="流式输出" text="接口不支持时关闭。" /></strong><input v-model="apiDraft.stream" type="checkbox" class="bbs-switch" aria-label="世界书 API 流式输出" /></label>
             <CustomRequestFields v-model:headers="apiDraft.customHeaders" v-model:body="apiDraft.customBody" :disabled="locked || protectedSettings" />
           </template>
           <button type="submit" class="bbs-btn bbs-btn-primary wb-save"><Icon name="check" />保存</button>
         </fieldset>
       </form>
-      <p v-if="apiDirty" class="bbs-field-hint">API 设置尚未保存，生成时使用上次保存的设置。</p>
+      <p v-if="apiDirty" class="bbs-field-hint">API 设置还没有保存，生成时仍用上次保存的。</p>
       <p v-else-if="apiIssue" class="bbs-callout is-warning">{{ apiIssue }}</p>
       <div v-if="feedbackAt === 'api' && (notice || error)" class="wb-inline">
         <p v-if="notice" class="wb-status" role="status">{{ notice }}</p>
@@ -219,9 +220,9 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
     </details>
 
     <details class="bbs-disclosure">
-      <summary>自动建议 <span class="bbs-disclosure-meta">{{ autoMeta }}</span></summary>
+      <summary><span>自动建议</span> <span class="bbs-disclosure-meta">{{ autoMeta }}</span></summary>
       <label class="wb-switch-row">
-        <span><strong>自动生成建议</strong><small>每隔若干个新的 AI 楼层，在正文生成结束后生成一次建议。建议同样需要审核后才写入。</small></span>
+        <strong>自动生成建议<InfoTip label="自动生成建议" text="每隔若干个新的 AI 楼层，在正文生成结束后生成一次建议，同样要审核后才写入。&#10;有待审核的建议时暂停；安静生成、代写、试运行和切换聊天不触发；失败不自动重试。" /></strong>
         <input type="checkbox" class="bbs-switch" :checked="worldbookSettings.auto.enabled" :disabled="locked || protectedSettings" aria-label="自动生成世界书建议" @change="changeAuto" />
       </label>
       <label class="wb-field wb-inline-field">每隔几个 AI 楼层（{{ AUTO_INTERVAL_BOUNDS[0] }}–{{ AUTO_INTERVAL_BOUNDS[1] }}）
@@ -229,7 +230,6 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
           @change="intInput($event, AUTO_INTERVAL_BOUNDS[0], AUTO_INTERVAL_BOUNDS[1], '间隔', n => { worldbookSettings.auto.interval = n; }, 'auto', worldbookSettings.auto.interval)" />
       </label>
       <p v-if="autoHint" class="bbs-field-hint" role="status">{{ autoHint }}</p>
-      <p class="bbs-field-hint">安静生成、代写、试运行和切换聊天不触发；有待审核的建议时暂停，处理完后继续；失败不自动重试。生成完成后弹出提示，导航上的「世界书」显示角标。</p>
       <div v-if="feedbackAt === 'auto' && (notice || error)" class="wb-inline">
         <p v-if="notice" class="wb-status" role="status">{{ notice }}</p>
         <p v-if="error" class="bbs-callout is-danger" role="alert">{{ error }}</p>
@@ -237,9 +237,8 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
     </details>
 
     <details class="bbs-disclosure">
-      <summary>修改权限 <span class="bbs-disclosure-meta">{{ permissionLabel }}</span></summary>
+      <summary><span>修改权限<InfoTip label="修改权限" :text="permissionTip" /></span> <span class="bbs-disclosure-meta">{{ permissionLabel }}</span></summary>
       <SegmentedControl :model-value="worldbookSettings.permission" :options="permissionOptions" label="世界书修改权限" block @update:model-value="changePermission" />
-      <p class="bbs-field-hint">决定模型能对已有条目做什么。提示词随档位变化；超出权限的建议在生成时丢弃，应用时按当前档位再核对一次。「提醒」只显示、不写入，各档都可能出现。</p>
       <div v-if="feedbackAt === 'permission' && (notice || error)" class="wb-inline">
         <p v-if="notice" class="wb-status" role="status">{{ notice }}</p>
         <p v-if="error" class="bbs-callout is-danger" role="alert">{{ error }}</p>
@@ -247,8 +246,7 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
     </details>
 
     <details class="bbs-disclosure">
-      <summary>新条目默认值 <span class="bbs-disclosure-meta">{{ entryMeta }}</span></summary>
-      <p class="bbs-field-hint">新条目使用酒馆的条目模板，按关键词触发（不常驻），其余字段与在酒馆中新建的条目相同。</p>
+      <summary><span>新条目默认值<InfoTip label="新条目默认值" text="新条目按关键词触发（不常驻），其余字段与在酒馆中新建的条目相同。" /></span> <span class="bbs-disclosure-meta">{{ entryMeta }}</span></summary>
       <div class="wb-grid">
         <div class="wb-field">
           <span class="wb-field-label">插入位置</span>
@@ -270,8 +268,7 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
     </details>
 
     <details class="bbs-disclosure">
-      <summary>读取范围 <span class="bbs-disclosure-meta">{{ readMeta }}</span></summary>
-      <p class="bbs-field-hint">每次读取上次处理之后的新楼层，超过上限时先读较早的，下次接着读；单层正文最多读到「正文字数上限」，超长的楼后半段不读，并在生成结果里注明。发送的还有目标世界书的条目索引（放不下的条目只列 uid 和标题）、关键词出现在本次正文里的条目全文，以及当前聊天启用的其他世界书中的相关条目（只读）；不发送整本世界书。</p>
+      <summary><span>读取范围<InfoTip label="读取范围" text="每次读取上次处理之后的新楼层，超过上限时先读较早的，下次接着读。&#10;同时发送目标世界书的条目索引、关键词出现在正文里的条目全文，以及当前聊天启用的其他世界书中的相关条目（只读）；不发送整本世界书。" /></span> <span class="bbs-disclosure-meta">{{ readMeta }}</span></summary>
       <div class="wb-grid">
         <label v-for="field in readFields" :key="field.key" class="wb-field">{{ field.label }}（{{ field.bounds[0] }}–{{ field.bounds[1] }}）
           <input :value="worldbookSettings.read[field.key]" class="bbs-input" type="number" :min="field.bounds[0]" :max="field.bounds[1]" step="1" inputmode="numeric" :disabled="locked || protectedSettings"
@@ -279,7 +276,6 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
         </label>
       </div>
       <div class="wb-progress">
-        <p class="wb-progress-line">{{ nextRead }}</p>
         <div class="wb-progress-row">
           <label class="wb-field wb-inline-field">下次从第几楼开始读取
             <input v-model.number="startFloor" class="bbs-input" type="number" min="0" step="1" inputmode="numeric" :disabled="locked" placeholder="楼号" />
@@ -297,35 +293,36 @@ function goNotesApi() { openPageSection('notes', 'notes-api'); }
 </template>
 
 <style scoped>
-.wb-footer { margin-top: 32px; border-top: 1px solid var(--bbs-line); }
-.wb-footer > details { border-bottom: 1px solid var(--bbs-line); }
-.wb-footer > details > summary { font-size: 13.5px; }
-.wb-footer > details[open] { padding-bottom: 16px; }
+/* 几行设置合成一块面，行与行之间一条细线 */
+.wb-footer { margin-top: 40px; padding: 4px 20px; border-radius: var(--bbs-radius-lg); background: var(--bbs-surface); }
+.wb-footer > details + details { border-top: .5px solid var(--bbs-line); }
+.wb-footer > details > summary { min-height: 56px; font-size: 15px; }
+.wb-footer > details[open] { padding-bottom: 20px; }
+/* 右边的现状放不下时省略，名称不折行 */
+.wb-footer summary > span:first-child { flex-shrink: 0; }
 .wb-footer .bbs-disclosure-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wb-footer > details > .bbs-field-hint:first-of-type { margin-top: 0; }
 .wb-footer > .bbs-callout { margin: 12px 0; }
 .wb-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-.wb-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 12px 0 0; font-size: 12.5px; color: var(--bbs-ink-soft); }
-.wb-field-label { font-size: 12.5px; color: var(--bbs-ink-soft); }
-.wb-footer .bbs-input { box-sizing: border-box; min-width: 0; max-width: 100%; }
-.wb-inline-field { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-.wb-inline-field .bbs-input { width: 96px; flex: 0 0 96px; text-align: center; }
-.wb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 0 12px; }
-.wb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
-.wb-notes-api { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--bbs-surface-2); font-size: 13px; color: var(--bbs-ink-soft); overflow-wrap: anywhere; }
-.wb-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 8px 0; cursor: pointer; }
-.wb-switch-row strong { display: block; font-size: 13.5px; font-weight: 600; color: var(--bbs-ink); }
-.wb-switch-row small { display: block; margin-top: 1px; font-size: 12.5px; color: var(--bbs-ink-muted); }
-.wb-save { margin-top: 14px; }
-.wb-progress { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--bbs-surface-2); }
-.wb-progress-line { margin: 0; font-size: 13px; line-height: 1.7; color: var(--bbs-ink-soft); }
+.wb-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 14px 0 0; font-size: 13px; color: var(--bbs-ink-soft); }
+.wb-form fieldset > .wb-field:first-child, .wb-footer > details > .wb-grid > .wb-field { margin-top: 2px; }
+.wb-field-label { font-size: 13px; color: var(--bbs-ink-soft); }
+.wb-footer .bbs-input { max-width: 100%; font-size: 14px; }
+.wb-inline-field { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 14.5px; color: var(--bbs-ink); }
+.wb-inline-field .bbs-input { flex: 0 0 96px; width: 96px; text-align: center; }
+.wb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); align-items: end; gap: 12px; }
+.wb-form .wb-grid { gap: 0 12px; }
+.wb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.wb-notes-api { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 14px; font-size: 14px; color: var(--bbs-ink-soft); overflow-wrap: anywhere; }
+.wb-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 10px 0; cursor: pointer; }
+.wb-switch-row strong { font-size: 14.5px; font-weight: 400; color: var(--bbs-ink); }
+.wb-switch-row + .wb-inline-field { margin-top: 0; }
+.wb-save { margin-top: 16px; }
+.wb-progress { margin-top: 18px; padding-top: 14px; border-top: .5px solid var(--bbs-line); }
 .wb-progress-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.wb-progress-row .wb-field { margin-top: 8px; }
-.wb-progress-row .bbs-btn { margin-top: 8px; }
-.wb-status { margin: 0 0 8px; padding: 1px 0 1px 12px; border-left: 2px solid var(--bbs-accent); font-size: 13px; line-height: 1.7; color: var(--bbs-ink-soft); }
+.wb-progress-row .wb-field { margin: 0; }
+.wb-footer .bbs-field-hint { margin: 10px 0 0; }
+.wb-status { margin: 0 0 8px; font-size: 13.5px; line-height: 1.7; color: var(--bbs-ink-soft); }
 .wb-inline { margin-top: 12px; }
 .wb-inline > :last-child { margin-bottom: 0; }
-.wb-footer :deep(.bbs-segctl) { margin-top: 4px; }
-/* 窄屏上三档权限各占一行，说明文字不挤成窄条 */
-@media (max-width: 480px) { .wb-footer :deep(.bbs-segctl.is-block .bbs-segctl-opt) { flex: 1 1 100%; } }
+@media (max-width: 640px) { .wb-footer { padding: 2px 16px; } }
 </style>

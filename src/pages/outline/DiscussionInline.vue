@@ -10,6 +10,6 @@ defineProps<{ parts: InlinePart[] }>();
 </template>
 
 <style scoped>
-.dt-strong { font-weight: 650; color: var(--bbs-ink); }
-.dt-code { padding: 1px 5px; border-radius: var(--bbs-radius-xs); background: var(--bbs-surface-2); font: 0.92em/1.5 var(--bbs-font-mono); overflow-wrap: anywhere; }
+.dt-strong { font-weight: 600; color: var(--bbs-ink); }
+.dt-code { padding: 1px 5px; border-radius: var(--bbs-radius-xs); background: var(--bbs-tint); font: 0.92em/1.5 var(--bbs-font-mono); overflow-wrap: anywhere; }
 </style>

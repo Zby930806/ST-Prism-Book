@@ -54,7 +54,6 @@ async function copy(index: number, text: string) {
       <div v-if="persona.greeting.length" class="dm-empty-greeting" :aria-label="persona.name + '：' + persona.greeting.join('，')">
         <p v-for="line in persona.greeting" :key="line" class="dm-bubble dm-greeting-line" aria-hidden="true">{{ line }}</p>
       </div>
-      <p class="dm-empty-text">可以就人物动机、节奏或走向提问。讨论不修改规划，也不注入正文。</p>
     </div>
     <ol v-else class="dm-list">
       <li v-for="(message, index) in messages" :key="index" class="dm-msg" :class="message.role === 'user' ? 'is-user' : 'is-model'">
@@ -96,38 +95,37 @@ async function copy(index: number, text: string) {
 </template>
 
 <style scoped>
-.dm { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 16px 12px; background: var(--bbs-bg); }
+.dm { flex: 1 1 auto; min-height: 0; padding: 20px 18px 14px; overflow-y: auto; overscroll-behavior: contain; }
 .dm:focus-visible { outline: 2px solid var(--bbs-accent); outline-offset: -2px; }
 .dm-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 100%; padding: 24px 12px; text-align: center; }
-.dm-empty-portrait { width: 112px; height: 112px; border-radius: 28px; object-fit: cover; box-shadow: 0 0 0 1px var(--bbs-line); }
-.dm-empty-name { margin: 0; font: 600 16px/1.4 var(--bbs-font-reading); letter-spacing: .04em; color: var(--bbs-ink); }
+.dm-empty-portrait { width: 112px; height: 112px; border-radius: 30px; object-fit: cover; }
+.dm-empty-name { margin: 0; font: 600 17px/1.4 var(--bbs-font-reading); letter-spacing: .02em; color: var(--bbs-ink); }
 .dm-empty-greeting { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.dm-greeting-line { margin: 0; border: 1px solid var(--bbs-line); background: var(--bbs-surface); color: var(--bbs-ink); }
-.dm-empty-text { max-width: 30em; margin: 4px 0 0; font-size: 13px; line-height: 1.7; color: var(--bbs-ink-muted); text-wrap: balance; }
+.dm-greeting-line { margin: 0; background: var(--bbs-surface); box-shadow: 0 0 0 .5px var(--bbs-line); color: var(--bbs-ink); }
 .dm-list { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 0; list-style: none; }
 .dm-msg { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: min(88%, 640px); }
 .dm-msg.is-user { align-self: flex-end; align-items: flex-end; max-width: min(82%, 560px); }
 .dm-msg.is-model { flex-direction: row; align-items: flex-start; gap: 10px; max-width: min(92%, 680px); }
-.dm-avatar { flex: 0 0 auto; width: 34px; height: 34px; margin-top: 2px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px var(--bbs-line); }
+.dm-avatar { flex: 0 0 auto; width: 34px; height: 34px; margin-top: 2px; border-radius: 50%; object-fit: cover; }
 .dm-body { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
-.dm-who { margin: 0 4px 4px; font-size: 12px; line-height: 1.4; color: var(--bbs-ink-muted); }
-.is-model .dm-who { font-weight: 600; color: var(--bbs-ink); }
+.dm-who { margin: 0 4px 4px; font-size: 13px; line-height: 1.4; color: var(--bbs-ink-muted); }
+.is-model .dm-who { font-weight: 500; color: var(--bbs-ink); }
 .dm-time { margin-left: 6px; font-weight: 400; color: var(--bbs-ink-muted); font-variant-numeric: tabular-nums; }
 .dm-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; max-width: 100%; }
-.dm-bubble { min-width: 0; max-width: 100%; padding: 9px 14px; border-radius: 16px; font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; }
-.is-user .dm-bubble { border-top-right-radius: 4px; background: var(--bbs-accent-soft); color: var(--bbs-ink); }
-.is-model .dm-bubble { border: 1px solid var(--bbs-line); background: var(--bbs-surface); color: var(--bbs-ink); }
-.is-model .dm-stack .dm-bubble:first-child, .is-typing .dm-bubble { border-top-left-radius: 4px; }
+.dm-bubble { min-width: 0; max-width: 100%; padding: 10px 16px; border-radius: 18px; font-size: 14.5px; line-height: 1.75; overflow-wrap: anywhere; }
+.is-user .dm-bubble { border-top-right-radius: 6px; background: var(--bbs-accent-soft); color: var(--bbs-ink); }
+.is-model .dm-bubble { background: var(--bbs-surface); box-shadow: 0 0 0 .5px var(--bbs-line); color: var(--bbs-ink); }
+.is-model .dm-stack .dm-bubble:first-child, .is-typing .dm-bubble { border-top-left-radius: 6px; }
 .is-pending .dm-bubble { opacity: .8; }
 .dm-plain { margin: 0; white-space: pre-wrap; }
 .dm-tools { display: flex; gap: 4px; margin: 2px 0 0; color: var(--bbs-ink-muted); }
 .is-typing .dm-bubble { display: inline-flex; align-items: center; gap: 10px; color: var(--bbs-ink-muted); font-size: 13px; }
 .dm-dots { display: inline-flex; gap: 4px; }
-.dm-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--bbs-accent); opacity: .35; animation: dm-blink 1.2s infinite ease-in-out; }
+.dm-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--bbs-fill); opacity: .35; animation: dm-blink 1.2s infinite ease-in-out; }
 .dm-dots i:nth-child(2) { animation-delay: .2s; }
 .dm-dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes dm-blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
-.dm-note { margin: 14px auto 0; max-width: 32em; font-size: 12px; line-height: 1.6; text-align: center; color: var(--bbs-ink-muted); }
+.dm-note { margin: 14px auto 0; max-width: 32em; font-size: 13px; line-height: 1.7; text-align: center; color: var(--bbs-ink-muted); }
 @media (max-width: 640px) {
   .dm { padding: 14px 12px 10px; }
   .dm-msg { max-width: 92%; }

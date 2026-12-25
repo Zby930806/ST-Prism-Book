@@ -1,15 +1,17 @@
 <script setup lang="ts">
 /**
- * 角色页三大块（主角 / 主要角色 / NPC）的标题行：左侧二级标题，右侧计数等次要信息，下一行一句说明。
- * 说明是「仅供棱镜宝书记录，不发送给主对话 AI」这类提醒时用警告色。
+ * 角色页三大块（主角 / 主要角色 / NPC）的标题行：左侧二级标题、说明（ⓘ）和状态标记，右侧计数等次要信息。
  */
+import InfoTip from '@/components/InfoTip.vue';
+
 defineProps<{
   title: string;
   /** 标题行右侧的次要信息（如「显示 3 / 5 位」）；不给时不显示 */
   meta?: string;
-  /** 标题下的一句说明 */
-  hint?: string;
-  localOnly?: boolean;
+  /** 说明，收在标题旁的 ⓘ 里 */
+  tip?: string;
+  /** 状态标记（警告色，如「未注入正文」） */
+  warning?: string;
   /** 二级标题的 id，供区块 aria-labelledby 使用 */
   headingId?: string;
 }>();
@@ -17,19 +19,17 @@ defineProps<{
 
 <template>
   <div class="bbs-npc-tierhead">
-    <div class="bbs-npc-tierline">
-      <h2 :id="headingId">{{ title }}</h2>
-      <span v-if="meta" role="status">{{ meta }}</span>
-    </div>
-    <p v-if="hint" class="bbs-npc-tierhint" :class="{ 'is-local-only': localOnly }">{{ hint }}</p>
+    <h2 :id="headingId">{{ title }}</h2>
+    <InfoTip v-if="tip" :label="title" :text="tip" />
+    <span v-if="warning" class="bbs-npc-tierwarn">{{ warning }}</span>
+    <span v-if="meta" class="bbs-npc-tiermeta" role="status">{{ meta }}</span>
   </div>
 </template>
 
 <style scoped>
-.bbs-npc-tierhead { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.bbs-npc-tierline { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.bbs-npc-tierline h2 { margin: 0; font-size: 16px; font-weight: 650; color: var(--bbs-ink); }
-.bbs-npc-tierline > span { font-size: 11px; color: var(--bbs-ink-muted); }
-.bbs-npc-tierhint { margin: 0; font-size: 12px; line-height: 1.7; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
-.bbs-npc-tierhint.is-local-only { color: var(--bbs-warning); }
+.bbs-npc-tierhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.bbs-npc-tierhead h2 { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.5; color: var(--bbs-ink); }
+.bbs-npc-tierhead > .bbs-tip { margin-left: -1px; }
+.bbs-npc-tierwarn { padding: 2px 10px; border-radius: var(--bbs-radius-pill); background: var(--bbs-warning-soft); font-size: 12px; color: var(--bbs-warning); }
+.bbs-npc-tiermeta { margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
 </style>

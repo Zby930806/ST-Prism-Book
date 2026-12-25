@@ -50,7 +50,7 @@ const skippedText = computed(() => {
 
   <div v-else-if="rec" class="bbs-callout bbs-refile-notice" :class="rec.phase === 'review' ? 'is-success' : 'is-warning'" role="status">
     <span class="bbs-callout-title">{{ rec.phase === 'review' ? '角色重新建档已完成，等待审核' : '角色重新建档没有完成' }}</span>
-    <span class="bbs-callout-help">{{ progressText }}；{{ resultText }}。结果审核并应用后才写入。</span>
+    <span class="bbs-callout-help">{{ progressText }}；{{ resultText }}。</span>
     <span v-if="skippedText" class="bbs-callout-help">{{ skippedText }}</span>
     <span v-if="rec.error" class="bbs-callout-help bbs-refile-error">上次停下的原因：{{ rec.error }}</span>
     <div class="bbs-refile-actions">
@@ -64,52 +64,17 @@ const skippedText = computed(() => {
 </template>
 
 <style scoped>
-/* 进行中:与摘要页批量补摘同一画法——细边卡片、旋转环、进度文字、取消键,下方一条细进度条 */
-.bbs-refile-progress {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0 0 22px;
-  padding: 12px 16px 14px;
-  border: 1px solid var(--bbs-line);
-  border-left: 3px solid var(--bbs-accent);
-  border-radius: var(--bbs-radius);
-  background: var(--bbs-surface);
-}
-.bbs-refile-progress-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--bbs-accent);
-  font-variant-numeric: tabular-nums;
-}
-.bbs-refile-progress-line .bbs-spin { width: 12px; height: 12px; }
-.bbs-refile-progress-step { font-weight: 500; color: var(--bbs-ink-soft); }
-.bbs-refile-progress-current { min-width: 0; font-weight: 400; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
+/* 进行中：与摘要页批量补摘同一画法——旋转环、进度文字、取消键，下方一条细进度条 */
+.bbs-refile-progress { margin: 0 0 30px; }
+.bbs-refile-progress-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.bbs-refile-progress-title { font-weight: 600; color: var(--bbs-ink); }
+.bbs-refile-progress-step { font-size: 13px; color: var(--bbs-ink-soft); }
+.bbs-refile-progress-current { min-width: 0; font-size: 13px; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
 .bbs-refile-cancel { margin-left: auto; }
-.bbs-refile-bar {
-  height: 4px;
-  border-radius: var(--bbs-radius-pill);
-  background: var(--bbs-surface-2);
-  overflow: hidden;
-}
-.bbs-refile-bar > i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--bbs-accent);
-  transition: width var(--bbs-dur) var(--bbs-ease);
-}
-/* 停下或待审核:提示框加一行操作键 */
-.bbs-refile-notice { margin: 0 0 22px; }
+.bbs-refile-bar { height: 4px; margin-top: 12px; overflow: hidden; border-radius: var(--bbs-radius-pill); background: var(--bbs-track); }
+.bbs-refile-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--bbs-fill); transition: width var(--bbs-dur) var(--bbs-ease); }
+/* 停下或待审核：提示条加一行操作键 */
+.bbs-refile-notice { margin: 0 0 30px; }
 .bbs-refile-error { overflow-wrap: anywhere; }
-.bbs-refile-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
-}
+.bbs-refile-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 </style>

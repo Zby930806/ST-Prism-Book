@@ -1,5 +1,6 @@
 import { apiSettings, onSettingsReady } from '@/api/settings';
-import { reactive, ref, watch } from 'vue';
+import { followStTheme, stDark } from '@/state/stTheme';
+import { computed, reactive, ref, watch } from 'vue';
 
 /**
  * 弹窗 Teleport 宿主:由 App.vue 挂在 .bbs-root 的直接子级(在 .bbs-body 滚动容器之外)。
@@ -14,25 +15,30 @@ export type NavPosition = 'top' | 'bottom' | 'auto';
 
 /**
  * 主题。新增主题只需:
- *   1) theme.css 里加一套 .bbs-root[data-theme='xxx'] 变量;
- *   2) 这里给 ThemeName 加上 'xxx',并往 THEMES 注册表加一条。
+ *   1) theme.css 里加一套 .bbs-root[data-theme='xxx'] 变量(纸色、字色、强调色);
+ *   2) 这里给 ThemeName 加上 'xxx',并往 THEMES 注册表加一条,写明深底还是浅底。
  * 设置页与题首切换按钮都从 THEMES 自动读取,无需再改别处。
  */
 export type ThemeName = 'day' | 'night' | 'pastel' | 'green' | 'st';
+
+/** 深底还是浅底：决定景上的字、磨砂和影子（theme.css 的 data-tone） */
+export type Tone = 'light' | 'dark';
 
 export interface ThemeDef {
   value: ThemeName;
   label: string;
   /** Icon 组件名,见 components/Icon.vue */
   icon: string;
+  /** host:看酒馆当前的主题 */
+  tone: Tone | 'host';
 }
 
 export const THEMES: ThemeDef[] = [
-  { value: 'day', label: '日间', icon: 'sun' },
-  { value: 'night', label: '夜间', icon: 'moon' },
-  { value: 'pastel', label: '粉彩', icon: 'sparkles' },
-  { value: 'green', label: '木白', icon: 'sparkles' },
-  { value: 'st', label: '跟随ST', icon: 'plug' },
+  { value: 'day', label: '日间', icon: 'sun', tone: 'light' },
+  { value: 'night', label: '夜间', icon: 'moon', tone: 'dark' },
+  { value: 'pastel', label: '粉彩', icon: 'sparkles', tone: 'light' },
+  { value: 'green', label: '木白', icon: 'sparkles', tone: 'light' },
+  { value: 'st', label: '跟随ST', icon: 'plug', tone: 'host' },
 ];
 
 interface UiState {
@@ -114,6 +120,13 @@ export const ui = reactive<UiState>({
   orbOpacity: apiSettings.ui.orbOpacity,
   orbSize: apiSettings.ui.orbSize,
 });
+
+/** 当前主题是深底还是浅底。挂 .bbs-root 的地方都要同时写 :data-theme 和 :data-tone */
+export const tone = computed<Tone>(() => {
+  const own = THEMES.find(t => t.value === ui.theme)?.tone ?? 'light';
+  return own === 'host' ? (stDark.value ? 'dark' : 'light') : own;
+});
+watch(() => ui.theme === 'st', followStTheme, { immediate: true });
 
 /**
  * 把设置里的界面偏好（apiSettings.ui）回灌进 ui，覆盖 import 阶段的默认值。

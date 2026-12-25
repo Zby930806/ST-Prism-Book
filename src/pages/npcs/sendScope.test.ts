@@ -22,10 +22,10 @@ describe('角色页的发送说明与注入条件一致', () => {
     expect(blockSent('secrets')).toBe(false);
     expect(blockSent('protagonist')).toBe(true);
     expect(blockSent('lifeDetails')).toBe(true);
-    expect(blockLocalNote('npcs')).toBe('注入设置中已关闭，不发送给正文模型');
+    expect(blockLocalNote('npcs')).toBe('未注入正文');
   });
 
-  it('各自的开关分别生效；仅注入剧情摘要时全部不发送', () => {
+  it('各自的开关分别生效；仅注入剧情摘要时全部不发送，由页面顶部统一说明，各区块不再标', () => {
     apiSettings.injection.protagonist = false;
     apiSettings.injection.lifeDetails = false;
     apiSettings.injection.secrets = false;
@@ -33,6 +33,6 @@ describe('角色页的发送说明与注入条件一致', () => {
     Object.assign(apiSettings.injection, original.injection);
     apiSettings.summaryOnlyMode = true;
     expect(blockSent('protagonist')).toBe(false);
-    expect(blockLocalNote('lifeDetails')).toBe('仅供棱镜宝书记录，不发送给主对话 AI');
+    expect(blockLocalNote('lifeDetails')).toBeUndefined();
   });
 });

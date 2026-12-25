@@ -8,21 +8,21 @@
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import Icon from '@/components/Icon.vue';
-import IconButton from '@/components/IconButton.vue';
-import PageHeader from '@/components/PageHeader.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import { apiSettings, normalizeSummaryDelay } from '@/api/settings';
 import { deleteLeafAt, deleteSummary, invalidateSummaryAncestors } from '@/memory/apply';
 import { estimateTokens } from '@/memory/budget';
 import { continuityNoteText } from '@/memory/continuity';
 import { engineState, resummarizeNow, resummaryHold, syncHiddenNow } from '@/memory/engine';
 import { estimateInjectionTokenBreakdown, refreshInjection, type ViewNode } from '@/memory/inject';
-import { derivedMeta, memory, recomputeDerived } from '@/memory/store';
+import { compatibilityState, derivedMeta, memory, recomputeDerived } from '@/memory/store';
 import { summaryDiagnosticFor } from '@/memory/summaryDiagnostic';
 import { recallDebug } from '@/memory/vector/debug';
 import { buildConfirmedInjection } from '@/notes/service';
 import { buildOutlineInjection } from '@/outline/service';
 import { getContext } from '@/st/context';
 import { toast } from '@/st/toast';
+import { openPageSection } from '@/state/pageFocus';
 import { computed, nextTick, onUnmounted, provide, ref, watch } from 'vue';
 import BatchBackfillDialog from './BatchBackfillDialog.vue';
 import CompatibilityNotice from './CompatibilityNotice.vue';
@@ -32,6 +32,7 @@ import PendingFloors from './PendingFloors.vue';
 import RebuildDialog from './RebuildDialog.vue';
 import RebuildNotice from './RebuildNotice.vue';
 import SituationSection from './SituationSection.vue';
+import SummaryCard from './SummaryCard.vue';
 import SummaryEditDialog from './SummaryEditDialog.vue';
 import SummaryFooter from './SummaryFooter.vue';
 import SummaryNode from './SummaryNode.vue';
@@ -47,7 +48,7 @@ import { arrayPage, createSummaryIndex, SUMMARY_PAGE_SIZE, treePage, walkExpande
 
 const page = createSummaryPage();
 provide(SUMMARY_PAGE, page);
-const { editingBlocked, allowMemoryEdit, hasLeaf, isTouch, pendingFloors } = page;
+const { editingBlocked, allowMemoryEdit, hasLeaf, isTouch, pendingGroups } = page;
 const summaryFailure = computed(() => summaryErrorPresentation(engineState.lastError, engineState.lastFailure));
 const summaryDiagnostic = computed(() => summaryDiagnosticFor(engineState.lastError));
 
@@ -96,20 +97,21 @@ const holdShown = computed(() => {
     && engineState.lastError !== resummaryHold.message;
 });
 
-// 没有摘要时的说明:每条 AI 回复在发送下一条消息时摘要(开启「回复结束后立即摘要」时在回复结束后;设了「延后摘要」时再晚几条回复)
-const emptyText = computed(() => {
+// 「摘要与总结」旁的 ⓘ：什么时候写摘要、什么时候合并，按当前设置写
+const listTip = computed(() => {
   const delay = normalizeSummaryDelay(apiSettings.summaryDelayFloors);
   const timing = !apiSettings.autoSummaryEnabled
-    ? '自动摘要已关闭（设置 → 摘要设置），可用上方的「补摘」手动生成'
+    ? '自动摘要已关闭，需要手动补摘。'
     : delay
-      ? `每条 AI 回复会延后 ${delay} 条回复再自动摘要（已设置「延后摘要」）`
+      ? `每条 AI 回复延后 ${delay} 条回复再写摘要。`
       : apiSettings.summarizeOnReplyEnd
-        ? '每条 AI 回复会在回复结束后自动摘要（已开启「回复结束后立即摘要」）'
-        : '每条 AI 回复会在发送下一条消息时自动摘要（开启「回复结束后立即摘要」时在回复结束后）';
-  return pendingFloors.value.length
-    ? `上方列出了尚未摘要的楼层，点击楼层号即可生成。${timing}。`
-    : `${timing}；已有的旧总结可在页面底部的「导入旧总结」中导入。`;
+        ? '每条 AI 回复结束后写摘要。'
+        : '每条 AI 回复的摘要，在发送下一条消息时写。';
+  const merge = showCadence.value ? `摘要攒够数量后合并为总结：首次约在第 ${resummaryFirst.value} 楼前后，之后约每 ${resummaryEvery.value} 楼一次。` : '';
+  return `${timing}${merge}被隐藏的旧楼层以摘要和总结注入正文。`;
 });
+const emptyTitle = computed(() => !editingBlocked.value ? '暂无摘要'
+  : compatibilityState.mode === 'convert' ? '旧记忆转换后显示摘要' : '旧记忆处于只读保护，没有丢失');
 
 async function doResummarize() {
   if (!allowMemoryEdit()) return;
@@ -125,8 +127,8 @@ async function doResummarize() {
       resummaryHint.value = `已生成 ${made} 条总结`;
     } else {
       // 未达阈值:补一句节奏,告诉用户大概什么时候合并
-      const cadence = showCadence.value ? `；首次约在第 ${resummaryFirst.value} 楼前后合并，之后约每 ${resummaryEvery.value} 楼合并一次` : '';
-      resummaryHint.value = `摘要数量尚未达到合并条件${cadence}。`;
+      const cadence = showCadence.value ? `：首次约在第 ${resummaryFirst.value} 楼前后，之后约每 ${resummaryEvery.value} 楼一次` : '';
+      resummaryHint.value = `摘要数量还没有达到合并条件${cadence}。`;
     }
   } finally {
     resummaryRunning.value = false;
@@ -218,14 +220,18 @@ const selection = useSummarySelection({ rootNodes, byId, nodeFloors, allowMemory
 const { selectMode, selectedIds, enterSelectMode, exitSelectMode, toggleSelect } = selection;
 const treeWindow = computed(() => treePage(summaryIndex.value, expanded.value, summaryPage.value));
 watch([searchQuery, selectMode], () => { summaryPage.value = 1; });
-function changeSummaryPage(page: number) {
+function changeSummaryPage(page: number, id?: string) {
   summaryPage.value = page;
-  void nextTick(() => summaryList.value?.scrollIntoView?.({ block: 'start' }));
+  // 指定了条目就停在那一条，否则停在列表开头
+  void nextTick(() => {
+    const target = id && [...(summaryList.value?.nextElementSibling?.children ?? [])].find(el => el.getAttribute('data-node') === id);
+    (target || summaryList.value)?.scrollIntoView?.({ block: 'start' });
+  });
 }
 function revealNode(id: string) {
   let position = 0;
   for (const row of walkExpanded(rootNodes.value, summaryIndex.value.children, expanded.value)) {
-    if (row.node.id === id) { changeSummaryPage(Math.floor(position / SUMMARY_PAGE_SIZE) + 1); return; }
+    if (row.node.id === id) { changeSummaryPage(Math.floor(position / SUMMARY_PAGE_SIZE) + 1, id); return; }
     position++;
   }
 }
@@ -301,9 +307,9 @@ const pendingDelete = ref<SummaryRow | null>(null);
 const deleteRowCopy = computed(() => {
   const r = pendingDelete.value;
   if (!r) return { title: '', text: '' };
-  if (r.kind === 'leaf') return { title: '删除摘要', text: '删除这条摘要？它记下的物品、计划、时间地点等变化会按剩下的摘要重新计算，包含它的总结也会一起删除。原楼层保持隐藏。' };
-  if (r.imported) return { title: '删除导入的旧总结', text: '删除这条导入的旧总结？它覆盖的楼层会重新显示，并变回待摘要。世界书不受影响。' };
-  return { title: '删除总结', text: '删除这条总结？它合并的摘要会重新显示，物品、计划等不受影响。' };
+  if (r.kind === 'leaf') return { title: '删除摘要', text: '包含它的总结也会删除，物品、计划、时间地点等按剩下的摘要重新计算。原楼层保持隐藏。' };
+  if (r.imported) return { title: '删除导入的旧总结', text: '它覆盖的楼层会重新显示，并变回待补摘。世界书不受影响。' };
+  return { title: '删除总结', text: '它合并的摘要会重新显示，物品、计划等不受影响。' };
 });
 function onDelete(r: SummaryRow) {
   if (!allowMemoryEdit()) return;
@@ -368,8 +374,6 @@ onUnmounted(() => {
 
 <template>
   <section class="bbs-page bbs-summary-page">
-    <PageHeader icon="summary" title="摘要" description="每层楼生成摘要，摘要达到一定数量时进一步总结，并注入正文。" />
-
     <SummaryOverview />
     <CompatibilityNotice />
 
@@ -394,17 +398,16 @@ onUnmounted(() => {
     <!-- ===== 摘要 ===== -->
     <div class="bbs-section-head bbs-reading-head">
       <div class="bbs-summary-heading">
-        <h2 class="bbs-title bbs-title-sub">摘要与总结</h2>
-        <button class="bbs-btn bbs-btn-sm bbs-estimate-toggle" type="button" :aria-expanded="showInjectionEstimate" @click="showInjectionEstimate = !showInjectionEstimate">{{ showInjectionEstimate ? '收起估算' : '估算注入量' }}</button>
+        <h2 class="bbs-title">摘要与总结<InfoTip label="摘要与总结" :text="listTip" /></h2>
+        <button class="bbs-estimate-toggle" type="button" :aria-expanded="showInjectionEstimate" @click="showInjectionEstimate = !showInjectionEstimate">{{ showInjectionEstimate ? '收起估算' : '估算注入量' }}</button>
         <div v-if="showInjectionEstimate" class="bbs-token-estimate" title="按字数粗略估算，不请求接口">
           <span>摘要注入 ≈ {{ injectionTokenEstimate.summary }} tokens</span>
-          <span>其他注入 ≈ {{ injectionTokenEstimate.other }} tokens（当前状态、只读账本说明、时间标签提示词）</span>
-          <span v-if="injectionTokenEstimate.showRecall">召回注入（上一次）≈ {{ injectionTokenEstimate.recall }} tokens</span>
+          <span>当前状态等 ≈ {{ injectionTokenEstimate.other }} tokens</span>
+          <span v-if="injectionTokenEstimate.showRecall">上一次召回 ≈ {{ injectionTokenEstimate.recall }} tokens</span>
           <span v-if="injectionTokenEstimate.notes">札记安排 ≈ {{ injectionTokenEstimate.notes }} tokens</span>
           <span v-if="injectionTokenEstimate.outline">创作规划 ≈ {{ injectionTokenEstimate.outline }} tokens</span>
           <span v-if="injectionTokenEstimate.continuity">连续性提醒 ≈ {{ injectionTokenEstimate.continuity }} tokens</span>
           <span class="bbs-token-total">合计 ≈ {{ injectionTokenEstimate.total }} tokens</span>
-          <span v-if="injectionTokenEstimate.showRecall" class="bbs-token-note">召回每轮不同，这里按上一次召回实际注入的内容估算。</span>
         </div>
       </div>
       <div class="bbs-summary-tools" role="group" aria-label="摘要整理工具">
@@ -437,7 +440,7 @@ onUnmounted(() => {
           title="退出多选"
           @click="exitSelectMode"
         >
-          <Icon name="close" /><span class="bbs-btn-label">完成</span>
+          <Icon name="close" /><span class="bbs-btn-label">退出多选</span>
         </button>
         <button
           v-if="!selectMode"
@@ -455,8 +458,8 @@ onUnmounted(() => {
     </div>
     <p v-if="resummaryHint" class="bbs-resummary-hint">{{ resummaryHint }}</p>
     <div v-if="holdShown" class="bbs-callout is-warning bbs-resummary-hold" role="status">
-      <strong class="bbs-callout-title">总结已暂停自动重试</strong>
-      <span class="bbs-callout-help">上次合并这批摘要时失败：{{ resummaryHold.message }} 修改总结所用的渠道、模型、最大输出或总结的提示词之前，不再自动重发同一批，以免每楼重复扣费；调整后会照常自动总结，也可以点「重试总结」立即再试。</span>
+      <strong class="bbs-callout-title">总结已暂停自动重试<InfoTip label="暂停自动重试" text="修改总结所用的渠道、模型、最大输出或提示词之前，不再自动重发同一批摘要，避免重复扣费；修改后照常自动总结。" /></strong>
+      <span class="bbs-callout-help">{{ resummaryHold.message }}</span>
       <button class="bbs-btn bbs-btn-sm" type="button" :disabled="resummaryRunning || engineState.running" @click="doResummarize">重试总结</button>
     </div>
 
@@ -477,27 +480,36 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <p v-if="searching" class="bbs-result-note" role="status">找到 {{ searchNodes.length }} 条（含已合并进总结的摘要）</p>
-    <p v-else-if="selectMode" class="bbs-result-note">翻页时勾选会保留，「全选」包括所有页。合并只能选相邻的条目；删除总结会连带删除它合并的摘要。</p>
+    <p v-if="searching" class="bbs-result-note" role="status">找到 {{ searchNodes.length }} 条</p>
     <p v-else-if="rootNodes.length" class="bbs-result-note">共 {{ rootNodes.length }} 条</p>
-    <div ref="summaryList" tabindex="-1"></div>
     <SummaryPager :page="activeWindow.page" :total="activeWindow.total" :size="SUMMARY_PAGE_SIZE" label="摘要" @update:page="changeSummaryPage" />
-    <!-- 展开结果平铺后统一分页；整页最多 20 张摘要卡片，无递归组件/折叠 DOM。 -->
+    <div ref="summaryList" class="bbs-summary-anchor" tabindex="-1"></div>
+    <!-- 展开结果平铺后统一分页；整页最多 20 条，无递归组件/折叠 DOM。 -->
     <div v-if="!searching && !selectMode && rootNodes.length" class="bbs-summary-list">
-      <SummaryNode v-for="r in treeWindow.items" :key="`${r.node.kind}:${r.node.id}`" :node="r.node" :depth="r.depth" :parent-id="r.parentId" />
+      <SummaryNode
+        v-for="(item, i) in treeWindow.items"
+        :key="`${item.node.kind}:${item.node.id}`"
+        :data-node="item.node.id"
+        :item="item"
+        :prev="treeWindow.items[i - 1]"
+        :next="treeWindow.items[i + 1]"
+      />
     </div>
 
-    <!-- 搜索 / 选择视图:平铺列表(无逐层展开)。搜索命中含已压缩的深层节点 -->
+    <!-- 搜索 / 多选:平铺列表(无逐层展开)。搜索命中含已压缩的深层节点 -->
     <div
       v-else-if="visibleRows.length"
       class="bbs-summary-list"
       :class="{ 'is-selecting': selectMode }"
     >
-      <article
+      <!-- 多选:点整条即可勾选,复选框只是样子(label 不包 input,避免双触发);不显示编辑、删除 -->
+      <SummaryCard
         v-for="r in visibleRows"
         :key="r.key"
-        class="bbs-summary-card"
-        :class="{ 'is-deep': r.level > 0, 'is-stale': r.stale, 'is-child': r.isChild, 'is-selected': selectMode && selectedIds.has(r.id) }"
+        :row="r"
+        :child="r.isChild"
+        :plain="selectMode"
+        :class="{ 'is-selected': selectMode && selectedIds.has(r.id) }"
         :role="selectMode ? 'checkbox' : undefined"
         :aria-checked="selectMode ? selectedIds.has(r.id) : undefined"
         :tabindex="selectMode ? 0 : undefined"
@@ -505,57 +517,24 @@ onUnmounted(() => {
         @keydown.enter.prevent="selectMode && toggleSelect(r.id)"
         @keydown.space.prevent="selectMode && toggleSelect(r.id)"
       >
-        <!-- 选择模式:复选框仅作视觉状态,点整卡即可勾选(label 不再包 input,避免双触发) -->
-        <span v-if="selectMode" class="bbs-summary-check" aria-hidden="true">
-          <input
-            class="bbs-checkbox"
-            type="checkbox"
-            :checked="selectedIds.has(r.id)"
-            tabindex="-1"
-            @click.stop
-          />
-        </span>
-        <div class="bbs-summary-main">
-          <header class="bbs-summary-meta">
-            <template v-if="r.kind === 'comp'">
-              <span class="bbs-summary-badge">{{ levelLabel(r.level, r.imported) }}</span>
-              <span class="bbs-summary-loc">{{ floorLabel(r) }}</span>
-              <span v-if="rowRelative(r)" class="bbs-summary-rel">({{ rowRelative(r) }})</span>
-              <span v-if="rowTime(r)" class="bbs-summary-time">{{ rowTime(r) }}</span>
-            </template>
-            <template v-else>
-              <span v-if="rowRelative(r)" class="bbs-summary-rel">{{ rowRelative(r) }}</span>
-              <span class="bbs-summary-loc">{{ floorLabel(r) }}</span>
-              <span v-if="rowTime(r)" class="bbs-summary-dateline">{{ rowTime(r) }}</span>
-              <span v-if="r.lite" class="bbs-summary-lite" title="批量补摘时与相邻楼层合并生成，只有摘要和时间，未记录状态">简要</span>
-            </template>
-            <span v-if="r.stale" class="bbs-summary-stale">待更新</span>
-            <!-- 操作键:编辑对任何命中行开放(结构安全;叶子改完向量自动重 embed,总结不进向量库);
-                 删除仅根行(删深层会级联删祖先总结链);选择模式无操作 -->
-            <span v-if="!selectMode" class="bbs-summary-acts">
-              <IconButton icon="edit" :label="r.imported ? '编辑导入的旧总结' : r.kind === 'comp' ? '编辑总结' : '编辑摘要'" @click="openEdit(r)" />
-              <IconButton v-if="!r.isChild" icon="trash" tone="danger" :label="r.imported ? '删除导入的旧总结' : r.kind === 'comp' ? '删除总结（下层会重新显示）' : '删除摘要'" @click="onDelete(r)" />
-            </span>
-          </header>
-          <p class="bbs-summary-text">
-            <template v-for="(seg, i) in highlightParts(r.text)" :key="i">
-              <mark v-if="seg.hit" class="bbs-hit">{{ seg.t }}</mark>
-              <template v-else>{{ seg.t }}</template>
-            </template>
-          </p>
-        </div>
-      </article>
+        <template v-if="selectMode" #lead>
+          <span class="bbs-summary-check" aria-hidden="true"><input type="checkbox" :checked="selectedIds.has(r.id)" tabindex="-1" @click.stop /></span>
+        </template>
+        <template #text>
+          <template v-for="(seg, i) in highlightParts(r.text)" :key="i"><mark v-if="seg.hit" class="bbs-hit">{{ seg.t }}</mark><template v-else>{{ seg.t }}</template></template>
+        </template>
+      </SummaryCard>
     </div>
     <!-- 搜索无结果:与「还没有摘要」区分 -->
-    <EmptyState v-else-if="searching" icon="search" title="没有找到匹配的摘要" :text="`没有和「${searchQuery.trim()}」匹配的内容。请更换关键词，或输入 #楼层号。`">
+    <EmptyState v-else-if="searching" title="没有找到匹配的摘要">
       <button class="bbs-btn" type="button" @click="closeSearch">清除搜索</button>
     </EmptyState>
-    <EmptyState
-      v-else
-      icon="summary"
-      :title="editingBlocked ? '记忆处于只读保护' : '暂无摘要'"
-      :text="editingBlocked ? '请先查看上方说明。这不表示聊天没有记忆，请勿用全部重新摘要或导入解除保护。' : emptyText"
-    />
+    <EmptyState v-else :title="emptyTitle">
+      <template v-if="!editingBlocked">
+        <button v-if="pendingGroups.ready.length" class="bbs-btn bbs-btn-primary" type="button" :disabled="engineState.running" @click="page.batch.openBatchConfirm()">补摘 {{ pendingGroups.ready.length }} 层</button>
+        <button v-else class="bbs-btn" type="button" @click="openPageSection('settings', 'summary-settings')">摘要设置</button>
+      </template>
+    </EmptyState>
 
     <SummaryPager :page="activeWindow.page" :total="activeWindow.total" :size="SUMMARY_PAGE_SIZE" label="摘要" @update:page="changeSummaryPage" />
 
@@ -583,215 +562,68 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* 阅读器：纸面、细线和文字层级，避免每个信息块都变成带框表单。 */
-.bbs-summary-page {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  max-width: 860px;
-  min-height: 100%;
-  margin: 0 auto;
-  color: var(--bbs-ink);
-  overflow-wrap: anywhere;
-}
-.bbs-memory-editors {
-  display: flex;
-  flex-direction: column;
-  flex: 1 0 auto;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-/* —— 立即总结按钮:摘要工具行的最后一项,尺寸与配色见下方工具行规则 —— */
-.bbs-resummary-btn {
-  flex: 0 0 auto;
-}
-.bbs-resummary-btn .bbs-spin {
-  width: 12px;
-  height: 12px;
-}
-.bbs-resummary-hint {
-  margin: 10px 0 0;
-  font-size: 12px;
-  color: var(--bbs-ink-soft);
-}
+/* 细线和留白，不套卡片：正文是主角 */
+.bbs-summary-page { display: flex; flex-direction: column; min-width: 0; min-height: 100%; color: var(--bbs-ink); overflow-wrap: anywhere; }
+.bbs-memory-editors { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-content: start; column-gap: 40px; min-width: 0; margin: 0; padding: 0; border: 0; }
+/* 子部件多半不止一个根节点，不带本页的 scoped 标记，用 :deep 才选得到 */
+.bbs-memory-editors > :deep(*) { grid-column: 1 / -1; min-width: 0; }
+/* 「当前局势与计划」「创作规划」两行并排；有一行展开时各占整行 */
+.bbs-memory-editors > :deep(.bbs-reader-row) { grid-column: auto; }
+.bbs-memory-editors > :deep(.bbs-reader-row[open]), .bbs-memory-editors > :deep(.bbs-reader-row[open] + .bbs-reader-row) { grid-column: 1 / -1; }
+.bbs-memory-editors:has(> .bbs-reader-row[open]) > :deep(.bbs-reader-row) { grid-column: 1 / -1; }
 
-/* —— 摘要区工具行:标题右侧「搜索 / 多选 / 立即总结」并排 —— */
-.bbs-summary-heading {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-.bbs-token-estimate {
-  display: flex;
-  flex-direction: column;
-  flex-basis: 100%;
-  gap: 1px;
-  margin: 3px 0 0;
-  color: var(--bbs-ink-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.bbs-token-total {
-  color: var(--bbs-ink-soft);
-  font-weight: 600;
-}
-.bbs-token-note {
-  margin-top: 2px;
-}
+.bbs-summary-failure { min-width: 0; margin-bottom: 18px; }
+
+/* —— 摘要与总结：标题、估算、工具 —— */
+.bbs-reading-head { flex-wrap: wrap; gap: 12px; margin: 40px 0 4px; }
+.bbs-reading-head .bbs-title { display: inline-flex; align-items: center; font-size: 24px; font-weight: 700; }
+.bbs-summary-heading { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-width: 0; }
+.bbs-estimate-toggle { min-height: 34px; padding: 0 2px; border: 0; background: transparent; font-size: 13px; color: var(--bbs-ink-muted); cursor: pointer; }
+.bbs-estimate-toggle:hover { color: var(--bbs-accent); }
+.bbs-token-estimate { flex-basis: 100%; display: flex; flex-direction: column; gap: 1px; margin: 3px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
+.bbs-token-total { font-weight: 600; color: var(--bbs-ink-soft); }
+.bbs-summary-tools { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bbs-summary-tools .bbs-btn { min-height: var(--bbs-control-h); padding: 6px 16px; font-size: 13.5px; }
+/* 正在搜索 */
+.bbs-summary-tools .bbs-btn.is-on { background: var(--bbs-accent-soft); color: var(--bbs-accent); }
+.bbs-resummary-btn .bbs-spin { width: 12px; height: 12px; }
+.bbs-resummary-hint { margin: 10px 0 0; font-size: 13px; color: var(--bbs-ink-soft); }
 /* 总结暂停自动重试:沿用共享提示条,按钮另起一行 */
-.bbs-resummary-hold {
-  margin-top: 10px;
-}
-.bbs-resummary-hold .bbs-btn {
-  align-self: flex-start;
-  margin-top: 6px;
-}
-.bbs-summary-tools {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.bbs-summary-tools .bbs-btn-sm {
-  gap: 6px;
-}
-/* 搜索切换键激活态:点亮强调色,呼应「正在搜索」 */
-.bbs-summary-tools .bbs-btn.is-on {
-  color: var(--bbs-accent);
-  background: var(--bbs-accent-soft);
-}
+.bbs-resummary-hold { margin-top: 10px; }
+.bbs-resummary-hold .bbs-btn { margin-top: 8px; }
+.bbs-result-note { margin: 0; font-size: 13px; color: var(--bbs-ink-muted); }
 
-/* —— 搜索框:放大镜内嵌左侧,清空键在右;整行圆角与输入一致 —— */
-.bbs-search {
-  position: relative;
-  display: flex;
-  align-items: center;
-  margin-top: 12px;
-}
-.bbs-search-icon {
-  position: absolute;
-  left: 11px;
-  color: var(--bbs-ink-muted);
-  pointer-events: none;
-  font-size: 15px;
-}
-.bbs-search-input {
-  /* 左留放大镜位、右留清空键位 */
-  padding-left: 34px;
-  padding-right: 34px;
-}
-.bbs-search-clear {
-  position: absolute;
-  right: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--bbs-radius-sm);
-  background: transparent;
-  color: var(--bbs-ink-muted);
-  font-size: 13px;
-  cursor: pointer;
-  transition: color 0.15s, background 0.15s;
-}
-.bbs-search-clear:hover {
-  color: var(--bbs-accent);
-  background: var(--bbs-surface-2);
-}
+/* —— 搜索框:放大镜内嵌左侧,清空键在右 —— */
+.bbs-search { position: relative; display: flex; align-items: center; margin: 12px 0 8px; }
+.bbs-search-icon { position: absolute; left: 16px; font-size: 15px; color: var(--bbs-ink-muted); pointer-events: none; }
+.bbs-search-input { padding: 8px 44px 8px 42px; border-radius: 21px; }
+.bbs-search-clear { position: absolute; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--bbs-ink-muted); font-size: 13px; cursor: pointer; }
+.bbs-search-clear:hover { background: var(--bbs-tint); color: var(--bbs-ink); }
+.bbs-hit { padding: 0 1px; border-radius: 3px; background: var(--bbs-accent-soft); color: inherit; }
 
-/* —— 搜索命中高亮:强调色淡底,不改字色保证可读 —— */
-.bbs-hit {
-  background: var(--bbs-accent-soft);
-  color: inherit;
-  border-radius: 3px;
-  padding: 0 1px;
-}
+/* —— 列表 —— 条目的样子见 SummaryCard.vue */
+.bbs-summary-anchor:focus { outline: none; }
+.bbs-summary-list { margin-top: 8px; }
+.bbs-summary-list > :deep(:first-child) { border-top-color: transparent; }
 
-/* —— 摘要列表 ——
-   卡片外框与卡片里的题首、标签、正文、操作键、展开条都在 base.css(SummaryNode.vue、本页平铺列表、楼层面板共用);
-   本页只写阅读式平铺的外框(下方「摘要列表」一节,:deep)和选择模式。 */
+/* 多选：每条是一块圆角的行，选中时点亮 */
+.bbs-summary-list.is-selecting { display: grid; gap: 4px; margin: 12px -16px 0; }
+.bbs-summary-list.is-selecting > .bbs-summary-card { display: flex; align-items: flex-start; gap: 16px; padding: 18px 16px; border-top: 0; border-radius: var(--bbs-radius); cursor: pointer; }
+.bbs-summary-list.is-selecting > .bbs-summary-card::before { content: none; }
+.bbs-summary-list.is-selecting > .bbs-summary-card:hover { background: var(--bbs-tint); }
+.bbs-summary-list.is-selecting > .bbs-summary-card.is-selected { background: var(--bbs-accent-soft); }
+.bbs-summary-list.is-selecting > .bbs-summary-card:focus-visible { outline: 2px solid var(--bbs-accent); outline-offset: -2px; }
+/* 不抢点击:整条已负责勾选,复选框仅视觉状态 */
+.bbs-summary-check { flex: 0 0 auto; display: inline-flex; padding-top: 7px; pointer-events: none; }
+.bbs-summary-check input { width: 18px; height: 18px; margin: 0; }
 
-/* 选择模式:卡片左侧腾出复选框列,横向布局;整卡可点,指针提示可点 */
-.bbs-summary-list.is-selecting .bbs-summary-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
-  /* 键盘聚焦可见(role=checkbox 时 tabindex=0) */
-  outline: none;
-}
-.bbs-summary-list.is-selecting .bbs-summary-card:focus-visible {
-  outline: 2px solid var(--bbs-accent);
-  outline-offset: 1px;
-}
-.bbs-summary-list.is-selecting .bbs-summary-card:hover:not(.is-selected) {
-  border-color: var(--bbs-line-strong);
-}
-.bbs-summary-check {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  padding-top: 2px;
-  /* 不抢点击:整卡已负责 toggle,复选框仅视觉状态 */
-  pointer-events: none;
-}
-.bbs-summary-check .bbs-checkbox {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--bbs-accent);
-}
-/* 选择模式下 main 占满剩余宽 */
-.bbs-summary-list.is-selecting .bbs-summary-main {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-/* 展开开关(.bbs-expand-bar)、展开态左缘(.is-expanded)均在 base.css,供 SummaryNode.vue 共用。 */
-
-/* 空状态画法在 base.css；这里只让它占满剩余高度。 */
-.bbs-empty {
-  flex: 1;
-}
-
-/* 摘要失败提示：沿用共享提示条。 */
-.bbs-summary-failure { min-width:0; overflow-wrap:anywhere; }
-
-/* 区块标题：本页 20px，比「局势与计划」的小节标题大一档；字体、字距与标题行在 base.css。 */
-.bbs-title-sub { font-size:20px; }
-
-/* 摘要列表：标题行、工具行、阅读式平铺的摘要条目。 */
-.bbs-reading-head { display:flex; align-items:flex-end; flex-wrap:wrap; gap:12px; margin:8px 0 10px; }
-.bbs-estimate-toggle { margin-top:0; padding:0 4px; min-height:32px; border:0; background:transparent; font-size:12px; color:var(--bbs-ink-muted); text-decoration:underline; text-underline-offset:3px; }
-.bbs-summary-tools .bbs-btn { min-height:38px; height:auto; width:auto; padding:7px 12px; border:0; border-radius:8px; font-size:12px; background:var(--bbs-surface-2); color:var(--bbs-ink-soft); }
-.bbs-summary-tools .bbs-btn:hover:where(:not(:disabled)) { color:var(--bbs-accent); background:var(--bbs-accent-soft); }
-.bbs-summary-tools .bbs-resummary-btn { color:var(--bbs-accent); background:var(--bbs-accent-soft); }
-.bbs-summary-tools .bbs-resummary-btn:disabled { color:var(--bbs-ink-soft); background:var(--bbs-surface-2); opacity:.55; }
-.bbs-result-note { color:var(--bbs-ink-muted); font-size:12px; margin:12px 0 0; }
-.bbs-summary-page :deep(.bbs-summary-card) { margin:0; padding:20px 0; border:0; border-bottom:1px solid var(--bbs-line); border-radius:0; background:transparent; box-shadow:none; gap:10px; }
-.bbs-summary-page :deep(.bbs-summary-card.is-deep) { margin:14px 0 0; padding:18px 20px; background:var(--bbs-surface); border:1px solid var(--bbs-line); border-radius:12px; }
-.bbs-summary-page :deep(.bbs-summary-card.is-child) { padding-left:17px; border-left:1px solid var(--bbs-line); margin-left:5px; }
-.bbs-summary-page :deep(.bbs-summary-main) { min-width:0; flex:1; }
-/* 平铺条目底色透明，选中时需在这里重新点亮。 */
-.bbs-summary-list.is-selecting .bbs-summary-card.is-selected { background:var(--bbs-accent-soft); }
-
-.bbs-summary-page :deep(button:focus-visible),.bbs-summary-page summary:focus-visible { outline:2px solid var(--bbs-accent); outline-offset:3px; }
-
-/* ============ 窄屏 ============ */
-@media(max-width:640px) {
- .bbs-reading-head { display:block; }
- .bbs-summary-tools { margin-top:10px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
- .bbs-summary-tools .bbs-btn { justify-content:center; padding:6px 3px; gap:4px; font-size:12px; white-space:nowrap; }
- .bbs-summary-page :deep(.bbs-summary-card.is-deep) { padding:16px; }
+@media (max-width: 640px) {
+  .bbs-memory-editors { grid-template-columns: minmax(0,1fr); }
+  .bbs-reading-head { margin-top: 34px; }
+  .bbs-summary-heading { flex-basis: 100%; justify-content: space-between; }
+  .bbs-summary-tools { flex: 1 1 100%; }
+  .bbs-summary-tools .bbs-btn { flex: 1 1 0; padding: 6px 4px; font-size: 14px; }
+  .bbs-summary-list.is-selecting { margin: 8px -10px 0; }
+  .bbs-summary-list.is-selecting > .bbs-summary-card { gap: 12px; padding: 14px 10px; }
 }
 </style>

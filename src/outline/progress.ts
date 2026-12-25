@@ -249,7 +249,7 @@ export async function checkOutlineProgress(opts: { auto?: boolean } = {}): Promi
       outlineProgress.error = view.message;
       outlineProgress.errorDetail = view.detail;
     } else {
-      outlineProgress.autoNote = `自动检查推进条件没有完成：${view.message}到下一个检查间隔时会再次检查，也可点击「检查推进条件」手动检查。`;
+      outlineProgress.autoNote = `自动检查推进条件没有完成：${view.message}到下一个检查间隔时会再次检查。`;
       console.warn('[棱镜宝书] 自动检查推进条件失败(不影响正文)', error);
     }
     return false;

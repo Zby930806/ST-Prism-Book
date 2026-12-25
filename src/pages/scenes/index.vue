@@ -2,6 +2,7 @@
 import EmptyState from '@/components/EmptyState.vue';
 import Icon from '@/components/Icon.vue';
 import IconButton from '@/components/IconButton.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import PageHeader from '@/components/PageHeader.vue';
 import BbsSelect from '@/components/BbsSelect.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
@@ -10,8 +11,9 @@ import StatRow from '@/components/StatRow.vue';
 import SummaryOnlyNotice from '@/components/SummaryOnlyNotice.vue';
 import { buildSceneLocationIndex, editSceneDesc, findCurrentSceneId, removeScene, reparentScene, resolveSceneLocationId, sceneId, upsertScene } from '@/memory/apply';
 import { buildTravelDraft } from '@/memory/inject';
+import { sceneRails } from './rails';
 import { derivedMeta, memory } from '@/memory/store';
-import { closeBook } from '@/state/ui';
+import { closeBook, openBook } from '@/state/ui';
 import { appendChatInput, getContext } from '@/st/context';
 import { toast } from '@/st/toast';
 import type { MemItem, MemScene } from '@/memory/types';
@@ -63,8 +65,8 @@ interface SceneRow {
   onCurrentPath: boolean;
   /** 是否就是当前所在地点本身 */
   isCurrent: boolean;
-  /** 同级里是否最后一个(画引导线收尾用) */
-  lastChild: boolean;
+  /** 左侧各层引导线(最多四条)要不要用强调色:这一行还没走完通往当前地点的那条枝 */
+  rails: boolean[];
   /** 是否有子节点(决定是否显示折叠箭头) */
   hasChildren: boolean;
   /** 当前是否处于折叠态(子树已收起) */
@@ -129,7 +131,7 @@ const rows = computed<SceneRow[]>(() => {
   const out: SceneRow[] = [];
   const walk = (parentId: string, depth: number) => {
     const children = byParent.get(parentId) ?? [];
-    children.forEach((node, i) => {
+    children.forEach(node => {
       const kids = byParent.get(node.id) ?? [];
       // onCurrentPath 仅用于主干线高亮;折叠完全由用户的 collapsed 决定(不再强制展开,
       // 否则「所在」脉络上的行点了收不起来)。脉络变化时由 watch 自动展开一次,见下方。
@@ -140,7 +142,7 @@ const rows = computed<SceneRow[]>(() => {
         depth,
         onCurrentPath,
         isCurrent: node.id === currentId.value,
-        lastChild: i === children.length - 1,
+        rails: [],
         hasChildren: kids.length > 0,
         isCollapsed,
       });
@@ -148,6 +150,7 @@ const rows = computed<SceneRow[]>(() => {
     });
   };
   walk('', 0); // 根 = parentId 为空
+  sceneRails(out).forEach((rails, i) => { out[i].rails = rails; });
   return out;
 });
 
@@ -325,28 +328,26 @@ function confirmTravel() {
 
 <template>
   <section class="bbs-page bbs-ledger">
-    <PageHeader icon="scenes" title="场景" description="故事中出现过的地点，按上下级排列；标有「所在」的为当前位置。">
+    <PageHeader title="场景" tip="摘要时自动记录到访过的地点，按上下级排列，也可以手动添加和修改。手动改动单独保存，重新摘要或重抽后仍然保留。">
       <template #actions>
         <button class="bbs-btn bbs-btn-primary" type="button" :disabled="!hasLeaf"
           :title="hasLeaf ? '手动添加地点' : '需先有摘要才能手动添加'" @click="openComposer"><Icon name="plus" />添加地点</button>
       </template>
     </PageHeader>
-    <SummaryOnlyNotice subject="地点、场景层级与当前位置" />
+    <SummaryOnlyNotice />
     <div class="bbs-current-location">
-      <span class="bbs-current-icon"><Icon name="scenes" /></span>
-      <div><span class="bbs-current-label">当前所在</span><p>{{ currentScene ? currentScene.path.join(' › ') : memory.state.location || '尚未记录当前位置' }}</p></div>
+      <span class="bbs-current-label">当前所在</span>
+      <p>{{ currentScene ? currentScene.path.join(' › ') : memory.state.location || '尚未记录当前位置' }}</p>
     </div>
     <StatRow
       label="地点概览"
       :items="[{ value: memory.scenes.length, label: '个地点' }]"
-      :note="rows.length < memory.scenes.length ? '展示 ' + rows.length + ' 个' : undefined"
     >
       <template v-if="memory.scenes.length" #aside>
         <button class="bbs-btn bbs-btn-sm" type="button" @click="setAllCollapsed(false)">全部展开</button>
         <button class="bbs-btn bbs-btn-sm" type="button" @click="setAllCollapsed(true)">收起层级</button>
       </template>
     </StatRow>
-    <p v-if="!hasLeaf" class="bbs-scene-hint">生成第一条摘要后可手动添加地点。</p>
 
     <TransitionGroup v-if="rows.length" tag="div" name="scene" class="bbs-scene-tree">
       <div
@@ -357,7 +358,7 @@ function confirmTravel() {
         :style="{ '--depth': r.depth }"
       >
         <!-- 最多四条引导轨，避免极深层级挤出窄屏；完整路径始终在内容区呈现。 -->
-        <span v-for="d in Math.min(r.depth, 4)" :key="d" class="bbs-scene-rail" :class="{ active: r.onCurrentPath && d <= r.depth }"></span>
+        <span v-for="(active, d) in r.rails" :key="d" class="bbs-scene-rail" :class="{ active }"></span>
 
         <!-- 有子节点的整张卡片可点折叠(含描述/物品区);叶子卡不可点。操作按钮 @click.stop 不触发 -->
         <div
@@ -377,9 +378,8 @@ function confirmTravel() {
               @click.stop="toggleCollapse(r.node.id)"
             ><Icon name="chevron" /></button>
             <span class="bbs-scene-name">{{ r.node.name }}</span>
-            <span v-if="r.isCurrent" class="bbs-scene-here"><Icon name="scenes" />所在</span>
+            <span v-if="r.isCurrent" class="bbs-scene-here">所在</span>
             <span v-else-if="r.isCollapsed" class="bbs-scene-count">{{ childCount(r.node) }}</span>
-
           </div>
           <p v-if="r.depth" class="bbs-scene-path">{{ r.node.path.join(' › ') }}</p>
           <p v-if="r.node.desc" class="bbs-scene-desc">{{ r.node.desc }}</p>
@@ -397,14 +397,15 @@ function confirmTravel() {
       </div>
     </TransitionGroup>
 
-    <EmptyState v-else icon="scenes" title="暂无地点" :text="'摘要记录到访过的地点，并按上下级整理。' + (hasLeaf ? '也可手动添加。' : '生成第一条摘要后可手动添加。')">
-      <button v-if="hasLeaf" class="bbs-btn" type="button" @click="openComposer"><Icon name="plus" />添加第一处地点</button>
+    <EmptyState v-else title="暂无地点">
+      <button v-if="hasLeaf" class="bbs-btn" type="button" @click="openComposer"><Icon name="plus" />添加地点</button>
+      <button v-else class="bbs-btn" type="button" @click="openBook('summary')">前往摘要页</button>
     </EmptyState>
 
     <!-- 添加弹窗:选上级(已有地点 / 顶级)+ 填新名 + 描述 -->
     <ModalShell :open="composerOpen" title="添加地点" @close="closeComposer">
       <div class="bbs-modal-field">
-        <span class="bbs-modal-label">上级地点（从已有地点中选择，或设为顶级）</span>
+        <span class="bbs-modal-label">上级地点</span>
         <BbsSelect v-model="newParentId" :options="parentOptions(sceneOptions)" aria-label="上级地点" />
       </div>
       <label class="bbs-modal-field">
@@ -412,7 +413,7 @@ function confirmTravel() {
         <input ref="nameInput" v-model="newName" class="bbs-input" type="text" placeholder="新地点名" @keydown.enter="onNameEnter" />
       </label>
       <label class="bbs-modal-field">
-        <span class="bbs-modal-label">描述（可留空）</span>
+        <span class="bbs-modal-label">描述（可选）</span>
         <textarea v-model="newDesc" class="bbs-input bbs-modal-textarea" rows="3" placeholder="地点的性质与稳定特征"></textarea>
       </label>
       <template #footer>
@@ -430,11 +431,11 @@ function confirmTravel() {
           <input v-model="editing.name" class="bbs-input" type="text" placeholder="地点名" />
         </label>
         <div class="bbs-modal-field">
-          <span class="bbs-modal-label">上级地点（修改后下属地点一并移动）</span>
+          <span class="bbs-modal-label">上级地点<InfoTip label="上级地点" text="修改后，下属地点一并移动。" /></span>
           <BbsSelect v-model="editing.parentId" :options="parentOptions(editParentOptions)" aria-label="上级地点" />
         </div>
         <label class="bbs-modal-field">
-          <span class="bbs-modal-label">描述（可留空；清空后保存即删除原描述）</span>
+          <span class="bbs-modal-label">描述（可选）</span>
           <textarea v-model="editing.desc" class="bbs-input bbs-modal-textarea" rows="3" placeholder="地点的性质与稳定特征"></textarea>
         </label>
       </template>
@@ -453,7 +454,7 @@ function confirmTravel() {
       @confirm="confirmTravel"
       @cancel="traveling = null"
     >
-      前往「{{ traveling?.path.join(' › ') }}」？在输入框中填入前往该地点的草稿，不自动发送，不修改记忆；输入框已有内容时追加在其后。
+      在输入框里填入前往「{{ traveling?.path.join(' › ') }}」的草稿，不会自动发送。
     </ConfirmDialog>
 
     <ConfirmDialog
@@ -466,56 +467,65 @@ function confirmTravel() {
       @confirm="confirmRemove"
       @cancel="removing = null"
     >
-      删除「{{ removing?.name }}」<template v-if="removeChildCount">及其下属的 {{ removeChildCount }} 个地点</template>？这项修改单独保存，重新摘要或重抽后仍然保留。
+      删除「{{ removing?.name }}」<template v-if="removeChildCount">及其下属的 {{ removeChildCount }} 个地点</template>？重新摘要后也不会恢复。
     </ConfirmDialog>
   </section>
 </template>
 
 <style scoped>
-
 /* 页面外壳（统计行、搜索、筛选、图标按钮、空状态）在 base.css 的 .bbs-ledger 中统一定义。 */
 
-.bbs-current-location { display: flex; align-items: center; gap: 12px; margin-top: 8px; padding: 16px 0 16px 14px; border-left: 3px solid var(--bbs-accent); }
-.bbs-current-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 36px; height: 36px; border-radius: 12px; background: var(--bbs-accent-soft); color: var(--bbs-accent); font-size: 19px; }
-.bbs-current-location > div { min-width: 0; }
-.bbs-current-label { font-size: 11px; letter-spacing: .06em; color: var(--bbs-ink-muted); }
-.bbs-current-location p { margin: 5px 0 0; font-size: 15px; font-weight: 600; line-height: 1.7; overflow-wrap: anywhere; }
-.bbs-scene-hint { margin: 0 0 12px; font-size: 12px; line-height: 1.7; color: var(--bbs-ink-muted); }
-.bbs-scene-tree { display: flex; flex-direction: column; gap: 12px; position: relative; min-width: 0; }
+.bbs-current-location { margin: 0 0 22px; }
+.bbs-current-label { font-size: 13px; color: var(--bbs-ink-muted); }
+.bbs-current-location p { margin: 2px 0 0; font: 600 26px/1.45 var(--bbs-font-reading); letter-spacing: .02em; overflow-wrap: anywhere; }
+
+/* 一棵用细线画的树：到当前地点的那条枝是强调色 */
+.bbs-scene-tree { position: relative; display: flex; flex-direction: column; min-width: 0; }
 .bbs-scene-row { display: flex; align-items: stretch; min-width: 0; }
-.bbs-scene-rail { flex: 0 0 16px; position: relative; }
-.bbs-scene-rail::before { content: ''; position: absolute; left: 6px; top: -12px; bottom: -12px; width: 1px; background: var(--bbs-line); }
-.bbs-scene-rail.active::before { background: var(--bbs-accent); }
-.bbs-scene-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-content: start; flex: 1 1 auto; min-width: 0; padding: 16px; border: 1px solid var(--bbs-line); border-radius: 14px; background: var(--bbs-surface); box-shadow: var(--bbs-card-shadow); }
+.bbs-scene-rail { position: relative; flex: 0 0 28px; }
+.bbs-scene-rail::before { content: ''; position: absolute; top: 0; bottom: 0; left: 8px; border-left: .5px solid var(--bbs-line-strong); }
+.bbs-scene-rail.active::before { left: 7px; border-left: 2px solid var(--bbs-fill); }
+.bbs-scene-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-content: start; flex: 1 1 auto; min-width: 0; padding: 16px 0 18px; border-top: .5px solid var(--bbs-line); }
+.bbs-scene-row:first-child .bbs-scene-card { padding-top: 0; border-top: 0; }
 .bbs-scene-card.clickable { cursor: pointer; }
-.bbs-scene-card.clickable:hover { border-color: var(--bbs-line-strong); }
-.bbs-scene-row.is-current .bbs-scene-card { border-color: var(--bbs-accent); background: var(--bbs-accent-soft); }
 .bbs-scene-card > * { grid-column: 1 / -1; }
 .bbs-scene-card > .bbs-scene-head { grid-column: 1; }
-.bbs-scene-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.bbs-scene-toggle { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 var(--bbs-icon-btn); height: var(--bbs-icon-btn); padding: 0; border: 1px solid var(--bbs-line); border-radius: 8px; background: var(--bbs-surface); color: var(--bbs-accent); cursor: pointer; transition: transform .16s ease; }
+.bbs-scene-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; min-height: var(--bbs-control-h-sm); }
+.bbs-scene-toggle { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; height: 28px; margin: 0 -4px 0 -6px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--bbs-ink-muted); cursor: pointer; transition: transform .16s ease; }
+.bbs-scene-card.clickable:hover .bbs-scene-toggle { color: var(--bbs-accent); }
 .bbs-scene-toggle.collapsed { transform: rotate(-90deg); }
-.bbs-scene-name { flex: 1; min-width: 0; font-size: 15px; line-height: 1.6; font-weight: 650; overflow-wrap: anywhere; }
-.bbs-scene-count { flex-shrink: 0; font-size: 11px; color: var(--bbs-ink-muted); padding: 3px 7px; border-radius: 6px; background: var(--bbs-surface-2); }
-.bbs-scene-here { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 6px; background: var(--bbs-accent); color: var(--bbs-accent-ink); font-size: 11px; }
-.bbs-scene-path, .bbs-scene-crumb { margin: 7px 0 0; font-size: 11px; line-height: 1.7; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
-.bbs-scene-desc { margin: 10px 0 0; font-size: 13px; line-height: 1.85; color: var(--bbs-ink-soft); overflow-wrap: anywhere; white-space: pre-wrap; }
-.bbs-scene-items { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.bbs-scene-chip { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 100%; padding: 4px 8px; border-radius: 7px; background: var(--bbs-surface-2); color: var(--bbs-ink-soft); font-size: 11px; overflow-wrap: anywhere; }
-.bbs-scene-chip i { font-style: normal; color: var(--bbs-accent); }
+.bbs-scene-name { flex: 0 1 auto; min-width: 0; font: 600 19px/1.5 var(--bbs-font-reading); letter-spacing: .02em; overflow-wrap: anywhere; }
+.bbs-scene-count { flex-shrink: 0; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
+.bbs-scene-here { flex-shrink: 0; padding: 0 9px; border-radius: var(--bbs-radius-pill); background: var(--bbs-fill); font-size: 12px; font-weight: 600; line-height: 22px; color: var(--bbs-accent-ink); }
+.bbs-scene-path { margin: 2px 0 0; font-size: 13px; line-height: 1.7; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
+.bbs-scene-crumb { margin: 0; font-size: 13px; line-height: 1.7; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
+.bbs-scene-desc { margin: 6px 0 0; font-size: 14.5px; line-height: 1.75; color: var(--bbs-ink-soft); overflow-wrap: anywhere; white-space: pre-wrap; }
+.bbs-scene-items { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 8px; }
+.bbs-scene-chip { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; max-width: 100%; font-size: 13px; line-height: 1.7; color: var(--bbs-ink-soft); overflow-wrap: anywhere; }
+.bbs-scene-chip .bbs-icon { align-self: center; color: var(--bbs-ink-muted); }
+.bbs-scene-chip i { font-style: normal; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
 .bbs-scene-card > .bbs-scene-acts { grid-column: 2; grid-row: 1; }
-.bbs-scene-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; }
+.bbs-scene-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px; margin: -1px -10px 0 0; }
+.bbs-scene-acts .bbs-btn { margin-right: 6px; }
+/* 操作键：鼠标停留或键盘走到时出现，触屏一直显示 */
+@media (hover: hover) {
+  .bbs-scene-acts { opacity: 0; transition: opacity .15s; }
+  .bbs-scene-card:hover .bbs-scene-acts, .bbs-scene-acts:focus-within { opacity: 1; }
+}
 .scene-enter-active, .scene-leave-active { transition: opacity .16s ease, transform .16s ease; }
 .scene-enter-from, .scene-leave-to { opacity: 0; transform: translateY(-6px); }
 .scene-leave-active { position: absolute; width: 100%; }
 .scene-move { transition: transform .16s ease; }
-@media (max-width: 480px) {
-  .bbs-current-location { padding-left: 10px; gap: 9px; }
-  .bbs-scene-rail { flex-basis: 8px; }
+@media (max-width: 640px) {
+  .bbs-current-location p { font-size: 22px; }
+  .bbs-scene-rail { flex-basis: 18px; }
   .bbs-scene-rail::before { left: 2px; }
-  .bbs-scene-card { padding: 12px 10px; }
-  /* 窄屏动作键放在卡片末尾、靠右，不再与名字抢一行。 */
-  .bbs-scene-card > .bbs-scene-acts { grid-column: 1 / -1; grid-row: auto; margin-top: 8px; }
+  .bbs-scene-rail.active::before { left: 1px; }
+}
+@media (max-width: 480px) {
+  /* 窄屏动作键放在条目末尾、靠右，不再与名字抢一行。 */
+  .bbs-scene-card { padding-bottom: 10px; }
+  .bbs-scene-card > .bbs-scene-acts { grid-column: 1 / -1; grid-row: auto; margin-top: 4px; }
 }
 @media (prefers-reduced-motion: reduce) { .scene-enter-active, .scene-leave-active, .scene-move, .bbs-scene-toggle { transition: none; } }
 </style>

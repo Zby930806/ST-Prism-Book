@@ -76,40 +76,10 @@ const filtered = computed<string[]>(() => {
 
 <style scoped>
 /* 弹窗内勾选列表:固定高度内滚动,长名单不撑爆弹窗 */
-.bbs-exclude-list {
-  max-height: 46vh;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 2px 0;
-  padding-right: 2px;
-}
-/* 勾选行：整行可点，桌面高 40px，窄屏与触屏 44px */
-.bbs-exclude-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  padding: 8px 8px;
-  border-radius: var(--bbs-radius-sm);
-  cursor: pointer;
-}
-@media (max-width: 640px), (pointer: coarse) {
-  .bbs-exclude-row { min-height: 44px; }
-}
-.bbs-exclude-row:hover {
-  background: var(--bbs-surface-2);
-}
-.bbs-exclude-row-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 13px;
-  color: var(--bbs-ink);
-  word-break: break-word;
-}
-.bbs-exclude-count {
-  font-size: 12px;
-  color: var(--bbs-ink-muted);
-}
+.bbs-exclude-list { display: flex; flex-direction: column; gap: 2px; max-height: 46vh; margin: 0 -10px; overflow-y: auto; }
+/* 勾选行：整行可点 */
+.bbs-exclude-row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 10px; border-radius: 12px; cursor: pointer; }
+.bbs-exclude-row:hover { background: var(--bbs-tint); }
+.bbs-exclude-row-name { flex: 1 1 auto; min-width: 0; font-size: 14px; color: var(--bbs-ink); word-break: break-word; }
+.bbs-exclude-count { font-size: 13px; color: var(--bbs-ink-muted); }
 </style>

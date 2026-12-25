@@ -58,6 +58,8 @@ export interface STContext {
   characterId?: string | number;
   /** 当前群组 id;非群聊为空 */
   groupId?: string;
+  /** 已加载的全部群组(只用到名字) */
+  groups?: Array<{ id: string; name?: string }>;
   getCurrentChatId: () => string | undefined;
   getRequestHeaders: () => Record<string, string>;
   saveMetadataDebounced: () => void;
@@ -200,6 +202,17 @@ export function mainApiModelName(ctx: STContext | null = getContext()): string {
   }
   const status = typeof ctx.onlineStatus === 'string' ? ctx.onlineStatus.trim() : '';
   return status === 'no_connection' ? '' : status;
+}
+
+/** 没有选中角色时,酒馆的 name2 是它自己的名字 */
+const ST_SYSTEM_NAME = 'SillyTavern System';
+
+/** 当前聊天叫什么:群聊用群名,单人聊天用角色名;没有打开聊天时为空 */
+export function chatTitle(ctx: STContext | null = getContext()): string {
+  if (!ctx) return '';
+  if (ctx.groupId) return ctx.groups?.find(g => String(g.id) === String(ctx.groupId))?.name?.trim() || '群聊';
+  const name = ctx.name2?.trim() ?? '';
+  return name === ST_SYSTEM_NAME ? '' : name;
 }
 
 /**

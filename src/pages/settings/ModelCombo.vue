@@ -137,20 +137,13 @@ function onKeydown(e: KeyboardEvent) {
 
 <style scoped>
 /* —— 模型可搜索 combobox —— */
-.bbs-combo {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-}
-.bbs-combo .bbs-input {
-  width: 100%;
-  padding-right: 26px; /* 给右侧自绘三角让位,文字不压到箭头 */
-}
-/* 自绘下拉三角:与原生 <select> 同款 SVG,贴右侧居中;展开时翻转。装饰元素不拦点击 */
+.bbs-combo { position: relative; flex: 1; min-width: 0; }
+.bbs-combo .bbs-input { width: 100%; padding-right: 34px; } /* 给右侧自绘三角让位,文字不压到箭头 */
+/* 自绘下拉三角:贴右侧居中;展开时翻转。装饰元素不拦点击 */
 .bbs-combo-caret {
   position: absolute;
   top: 50%;
-  right: 8px;
+  right: 12px;
   width: 14px;
   height: 14px;
   transform: translateY(-50%);
@@ -161,53 +154,12 @@ function onKeydown(e: KeyboardEvent) {
   background-size: 14px;
   transition: transform 0.15s ease;
 }
-.bbs-combo-caret.is-open {
-  transform: translateY(-50%) rotate(180deg);
-}
+.bbs-combo-caret.is-open { transform: translateY(-50%) rotate(180deg); }
 /* 过滤菜单:绝对定位贴在输入框下方,限高滚动,长列表不撑爆弹窗 */
-.bbs-combo-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 6;
-  list-style: none;
-  margin: 0;
-  padding: 4px;
-  max-height: 220px;
-  overflow-y: auto;
-  background: var(--bbs-surface);
-  border: 1px solid var(--bbs-line-strong);
-  border-radius: var(--bbs-radius-sm);
-  box-shadow: var(--bbs-shadow);
-}
-/* 选项点按高度：桌面 32px，窄屏与触屏 40px */
-.bbs-combo-item {
-  display: flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 6px 9px;
-  border-radius: var(--bbs-radius-sm);
-  font-size: 12.5px;
-  color: var(--bbs-ink);
-  cursor: pointer;
-  word-break: break-all;
-}
+.bbs-combo-menu { position: absolute; top: calc(100% + 6px); right: 0; left: 0; z-index: 6; max-height: 240px; margin: 0; padding: 6px; overflow-y: auto; list-style: none; border: .5px solid var(--bbs-line-strong); border-radius: 18px; background: var(--bbs-surface); box-shadow: var(--bbs-float-shadow); }
+.bbs-combo-item { display: flex; align-items: center; min-height: var(--bbs-control-h); padding: 6px 12px; border-radius: 12px; font-size: 14px; color: var(--bbs-ink); word-break: break-all; cursor: pointer; }
 /* 键盘高亮与悬停同一画法 */
-.bbs-combo-item:hover,
-.bbs-combo-item.is-highlight {
-  background: var(--bbs-surface-2);
-}
-.bbs-combo-item.is-active {
-  color: var(--bbs-accent);
-  font-weight: 600;
-}
-@media (max-width: 640px), (pointer: coarse) {
-  .bbs-combo-item { min-height: 40px; }
-}
-.bbs-combo-empty {
-  padding: 7px 9px;
-  font-size: 12px;
-  color: var(--bbs-ink-muted);
-}
+.bbs-combo-item:hover, .bbs-combo-item.is-highlight { background: var(--bbs-tint); }
+.bbs-combo-item.is-active { font-weight: 600; color: var(--bbs-accent); }
+.bbs-combo-empty { padding: 8px 12px; font-size: 13px; color: var(--bbs-ink-muted); }
 </style>

@@ -19,10 +19,9 @@ function changeConflict(index: number, status: 'pending' | 'ignored' | 'open') {
 <template>
   <FloorSection
     class="bbs-fp-conflicts"
-    icon="bolt"
     tone="warning"
     :title="`与记录不一致 · ${conflicts.length} 处`"
-    note="摘要时发现本楼正文与已有记录不一致，且正文没有交代变化，记录保持原样。"
+    tip="摘要时发现本楼正文与已有记录不一致，而且正文没有交代变化，记录保持原样。&#10;以正文为准时，请在角色页、物品页等处直接修改对应的记录。"
   >
     <div v-for="(c, i) in conflicts" :key="i" class="bbs-fp-conflict" :class="`is-${c.status ?? 'open'}`">
       <p class="bbs-fp-conflict-about">{{ c.about }}</p>
@@ -39,79 +38,20 @@ function changeConflict(index: number, status: 'pending' | 'ignored' | 'open') {
         </template>
       </div>
     </div>
-    <p class="bbs-fp-conflict-hint">以正文为准时，可在角色页、物品页等处直接修改对应记录。</p>
   </FloorSection>
 </template>
 
 <style scoped>
-.bbs-fp-conflicts {
-  margin-top: 14px;
-}
-/* 每处一块条目(与变动条同一层底色),左侧警告色竖线;处理过的竖线退成中性色、文字降一档(不降透明度,保证对比度) */
-.bbs-fp-conflict {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--bbs-line);
-  border-left: 3px solid var(--bbs-warning);
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-surface);
-}
-.bbs-fp-conflict:not(.is-open) {
-  border-left-color: var(--bbs-line-strong, var(--bbs-line));
-}
-.bbs-fp-conflict:not(.is-open) .bbs-fp-conflict-about {
-  color: var(--bbs-ink-soft);
-}
-.bbs-fp-conflict:not(.is-open) .bbs-fp-conflict-line {
-  color: var(--bbs-ink-muted);
-}
-.bbs-fp-conflict p {
-  margin: 0;
-}
-.bbs-fp-conflict-about {
-  font-size: var(--bbs-fs-sm);
-  font-weight: 600;
-  color: var(--bbs-ink);
-}
-.bbs-fp-conflict-line {
-  display: flex;
-  gap: 6px;
-  font-size: var(--bbs-fs-sm);
-  line-height: 1.55;
-  color: var(--bbs-ink-soft);
-  word-break: break-word;
-}
-.bbs-fp-conflict-tag {
-  flex: 0 0 auto;
-  padding: 0 6px;
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-surface-2);
-  font-size: var(--bbs-fs-badge);
-  line-height: 20px;
-  color: var(--bbs-ink-muted);
-}
-.bbs-fp-conflict-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-}
-/* 操作键:与其他小按钮同一套 .bbs-btn-sm(桌面 32px 高,手机与触屏 40px,见 base.css) */
-.bbs-fp-conflict-actions .bbs-btn-sm {
-  padding: 4px 10px;
-  font-size: var(--bbs-fs-meta);
-}
-.bbs-fp-conflict-state {
-  font-size: var(--bbs-fs-meta);
-  color: var(--bbs-ink-muted);
-}
-.bbs-fp-conflict-hint {
-  margin: 0;
-  font-size: var(--bbs-fs-meta);
-  line-height: 1.6;
-  color: var(--bbs-ink-muted);
-}
+.bbs-fp-conflicts { margin-top: 16px; }
+/* 一处一段，之间一条细线；处理过的文字降一档（不降透明度，保证对比度） */
+.bbs-fp-conflict { display: flex; flex-direction: column; gap: 2px; padding: 8px 0 10px; }
+.bbs-fp-conflict + .bbs-fp-conflict { border-top: .5px solid var(--bbs-line); }
+.bbs-fp-conflict p { margin: 0; }
+.bbs-fp-conflict-about { font-size: 14px; font-weight: 500; line-height: 1.7; color: var(--bbs-ink); }
+.bbs-fp-conflict-line { display: flex; gap: 12px; font-size: 14px; line-height: 1.7; color: var(--bbs-ink-soft); word-break: break-word; }
+.bbs-fp-conflict:not(.is-open) .bbs-fp-conflict-about { color: var(--bbs-ink-soft); }
+.bbs-fp-conflict:not(.is-open) .bbs-fp-conflict-line { color: var(--bbs-ink-muted); }
+.bbs-fp-conflict-tag { flex: 0 0 auto; font-size: 13px; color: var(--bbs-ink-muted); }
+.bbs-fp-conflict-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.bbs-fp-conflict-state { font-size: 13px; color: var(--bbs-ink-muted); }
 </style>

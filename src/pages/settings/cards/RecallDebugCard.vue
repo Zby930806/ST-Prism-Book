@@ -8,8 +8,7 @@ import RecallDebug from './RecallDebug.vue';
 </script>
 
 <template>
-  <Collapsible class="prism-settings-card" title="召回调试" :open="false">
-    <p class="prism-card-intro">上一次生成正文时的召回过程：查询重写、检索、重排分档和最终注入的内容，用于调整「向量记忆」中的召回参数。</p>
+  <Collapsible class="prism-settings-card" title="召回调试" section="recall-debug" :open="false">
     <RecallDebug />
   </Collapsible>
 </template>

@@ -18,6 +18,7 @@
 import { computed, provide, ref, shallowRef, watch } from 'vue';
 import Icon from '@/components/Icon.vue';
 import IconButton from '@/components/IconButton.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import RegenerateCompare from '@/components/RegenerateCompare.vue';
 import FloorCardShell from '@/components/floor/FloorCardShell.vue';
@@ -31,13 +32,14 @@ import { toast } from '@/st/toast';
 import { getLeaf, leafValid, deleteLeafAt } from '@/memory/apply';
 import { legacyLeafFrozen } from '@/memory/compatibility';
 import { deltaTagGroups, type DeltaTagGroup } from '@/memory/deltaTags';
+import { compactTimeLabel, formatRange } from '@/memory/timeTag';
 import { applyFloorPreview, discardFloorPreview, engineState, floorBackfillState, floorCoveredByImport, previewRegenerateFloor, setFloorOmit, summarizeFloor, type FloorPreview } from '@/memory/engine';
 import { legacyMigrationSeedFloor } from '@/memory/migrate';
 import { derivedMeta } from '@/memory/store';
 import { leafDropped } from '@/memory/summaryResponse';
 import { readFloorRecall } from '@/memory/vector/floorRecall';
 import { floorRecallView } from '@/memory/vector/recallView';
-import { ui } from '@/state/ui';
+import { tone, ui } from '@/state/ui';
 import type { LeafExtra, StoredDelta } from '@/memory/types';
 
 const props = defineProps<{ floor: number; sig: { tick: number } }>();
@@ -155,13 +157,10 @@ const previewText = computed(() => {
 });
 const previewMuted = computed(() => omit.value || !(valid.value && leaf.value?.text));
 
+// 与摘要页同一种写法:起止同一天时只写一次日子
 const timeLabel = computed(() => {
   const l = leaf.value;
-  if (!l) return '';
-  const s = l.timeStart?.trim();
-  const e = l.timeEnd?.trim();
-  if (s && e && s !== e) return `${s} → ${e}`;
-  return s || e || l.timeLabel?.trim() || '';
+  return l ? formatRange(l.timeStart, l.timeEnd) || compactTimeLabel(l.timeLabel ?? '') : '';
 });
 
 /* ============ 变动分组 ============ */
@@ -297,13 +296,13 @@ function keepCurrentSummary() {
 </script>
 
 <template>
-  <div class="bbs-root bbs-fp" :data-theme="ui.theme">
+  <div class="bbs-root bbs-fp" :data-theme="ui.theme" :data-tone="tone">
     <FloorCardShell v-model:expanded="expanded" :drawer-id="drawerId" caret :class="{ 'is-omit': omit }">
       <!-- 卡片头 = 锚点。首行「楼号 + 时间 + 标签」,次行摘要预览;展开后正文与可编辑的时间就在下方,两者都不再重复 -->
       <template #head>
         <span class="bbs-fp-head-top">
           <span class="bbs-fp-floor" :class="{ 'is-pending': !omit && !valid, 'is-omit': omit }">#{{ floor }}</span>
-          <span v-if="timeLabel && !expanded" class="bbs-fp-head-time"><Icon name="clock" class="bbs-fp-head-icon" />{{ timeLabel }}</span>
+          <span v-if="timeLabel && !expanded" class="bbs-fp-head-time">{{ timeLabel }}</span>
           <span v-if="recallChip" class="bbs-fp-head-recall" :class="{ 'is-failed': recallChip.failed }" :title="recall?.statusText">{{ recallChip.text }}</span>
           <span v-if="openConflicts" class="bbs-fp-head-recall is-warn" title="本楼正文与已有记录不一致，展开查看">不一致 {{ openConflicts }}</span>
         </span>
@@ -332,9 +331,9 @@ function keepCurrentSummary() {
         </IconButton>
       </template>
 
-      <p v-if="omit" class="bbs-fp-note">此楼已标为番外，以下数据不参与记忆；取消番外即恢复。</p>
-      <p v-else-if="importCovered" class="bbs-fp-note">此楼已由导入的旧总结覆盖，不单独摘要。需要逐楼摘要时，先在摘要页删除导入的旧总结。</p>
-      <p v-else-if="frozen" class="bbs-fp-note">此楼的旧摘要没有记录分页，不能确定属于当前哪一页。这一页不摘要、不注入，也不覆盖旧摘要；翻回第一页即恢复。</p>
+      <p v-if="omit" class="bbs-fp-note">已标为番外，不参与摘要、总结和注入。</p>
+      <p v-else-if="importCovered" class="bbs-fp-note">已由导入的旧总结覆盖，不单独摘要<InfoTip label="导入的旧总结" text="需要逐楼摘要时，先在摘要页删除导入的旧总结。" /></p>
+      <p v-else-if="frozen" class="bbs-fp-note">旧摘要没有记录分页，这一页不摘要、不注入，翻回第一页即恢复。</p>
 
       <template v-if="leaf && !frozen">
         <!-- 时间 / 地点(可点编辑) -->
@@ -377,7 +376,7 @@ function keepCurrentSummary() {
             class="bbs-fp-chip is-btn"
             :class="{ 'is-inherited': !ownLocation && inheritedLocation }"
             type="button"
-            :title="!ownLocation && inheritedLocation ? `沿用 #${inheritedLocation.floor} 记录的地点，点击为本楼单独设置` : undefined"
+            :title="!ownLocation && inheritedLocation ? `沿用 #${inheritedLocation.floor} 记录的地点，可为本楼单独设置` : undefined"
             :aria-label="ownLocation ? `编辑地点：${ownLocation}` : inheritedLocation ? `设置地点，当前沿用 #${inheritedLocation.floor} 的地点：${inheritedLocation.text}` : undefined"
             @click="editLocation"
           >
@@ -391,27 +390,27 @@ function keepCurrentSummary() {
           <div class="bbs-fp-texteditor">
             <textarea :ref="setFocus" v-model="edit.text" class="bbs-input bbs-fp-textarea" rows="3" aria-label="摘要正文" @input="onTextInput"></textarea>
             <div class="bbs-fp-editrow-actions">
-              <button class="bbs-btn" type="button" @click="cancelEdit">取消</button>
-              <button class="bbs-btn bbs-btn-primary" type="button" @click="saveText">保存</button>
+              <button class="bbs-btn bbs-btn-sm" type="button" @click="cancelEdit">取消</button>
+              <button class="bbs-btn bbs-btn-sm bbs-btn-primary" type="button" @click="saveText">保存</button>
             </div>
           </div>
         </template>
         <button
           v-else-if="!omit"
-          class="bbs-summary-text bbs-fp-text is-btn"
+          class="bbs-fp-text is-btn"
           :class="{ 'is-muted': !leaf.text }"
           type="button"
           title="编辑摘要正文"
           @click="editText"
-        >{{ leaf.text || '（无摘要正文，点击补写）' }}</button>
-        <p v-else class="bbs-summary-text bbs-fp-text" :class="{ 'is-muted': !leaf.text }">{{ leaf.text || '（无摘要正文）' }}</p>
-        <p v-if="leaf.lite && !omit && !hasAnyDelta" class="bbs-fp-note">此楼摘要在批量补摘时与相邻楼层合并生成，只有摘要和时间，未记录状态变动。</p>
+        >{{ leaf.text || '补写摘要正文' }}</button>
+        <p v-else class="bbs-fp-text" :class="{ 'is-muted': !leaf.text }">{{ leaf.text || '（无摘要正文）' }}</p>
+        <p v-if="leaf.lite && !omit && !hasAnyDelta" class="bbs-fp-note">批量补摘时与相邻楼层合并生成，只有摘要和时间。</p>
 
         <!-- 变动分组:点一条就地编辑(可编辑类)或展开删除 -->
         <DeltaGroups v-if="hasTags" :groups="groups" :omit="omit" />
       </template>
 
-      <p v-else-if="!importCovered && !frozen" class="bbs-summary-text bbs-fp-text is-muted">此楼尚无摘要。</p>
+      <p v-else-if="!importCovered && !frozen" class="bbs-fp-text is-muted">这一楼还没有摘要</p>
 
       <!-- 生成本楼摘要时没写入的更新:最后一次尝试中不符合要求而去掉,原记录保持不变 -->
       <FloorDropped v-if="dropped.length" :dropped="dropped" />
@@ -427,8 +426,8 @@ function keepCurrentSummary() {
         <div class="bbs-fp-footer-actions">
           <template v-if="confirmingDelete">
             <span class="bbs-fp-confirm-text">删除此楼摘要？</span>
-            <button class="bbs-btn bbs-btn-sm bbs-fp-confirm-cancel" type="button" :disabled="busy" @click="cancelDelete">取消</button>
-            <button class="bbs-fp-confirm-ok" type="button" :disabled="busy" @click="removeLeaf">
+            <button class="bbs-btn bbs-btn-sm" type="button" :disabled="busy" @click="cancelDelete">取消</button>
+            <button class="bbs-btn bbs-btn-sm bbs-btn-danger" type="button" :disabled="busy" @click="removeLeaf">
               <Icon name="trash" />删除
             </button>
           </template>
@@ -453,8 +452,7 @@ function keepCurrentSummary() {
       busyText="生成中…"
       @confirm="confirmRegenerate"
     >
-      先生成新摘要并与现有摘要并排对比；选择「用新的」时替换，选择「保留现在的」时不修改。生成需请求一次 AI。
-      <template v-if="migrationSeed">这一楼的摘要带有从 Horae 迁移来的物品、计划等最终状态（早先版本迁移时写在摘要里），换成新摘要后这些状态会被替换，需要时可在物品、计划页手动补回。</template>
+      会请求一次 AI，新摘要与现有摘要并排对比，选择后才替换。<template v-if="migrationSeed">这一楼的摘要带有从 Horae 迁移来的物品、计划等状态，换成新摘要后会被替换。</template>
     </ConfirmDialog>
     <RegenerateCompare :preview="comparePreview" :busy="applyingPreview" @keep="keepCurrentSummary" @replace="useNewSummary" />
   </div>
@@ -462,298 +460,54 @@ function keepCurrentSummary() {
 
 <style scoped src="./floor/editForm.css"></style>
 <style scoped>
-.bbs-fp {
-  margin: 6px 0 2px;
-}
-/* 番外:虚线边框 + 左侧中性竖线表示「不计入记忆」。不降整体透明度,文字对比度不受影响 */
-.bbs-fp-card.is-omit {
-  border-style: dashed;
-  border-left: 3px solid var(--bbs-ink-muted);
-}
+.bbs-fp { margin: 6px 0 2px; }
+/* 番外：虚线边表示「不计入记忆」。不降整体透明度，文字对比度不受影响 */
+.bbs-fp-card.is-omit { border: 1px dashed var(--bbs-line-strong); box-shadow: none; }
 
-/* 卡片头首行:楼号 + 时间 + 小标签 */
-.bbs-fp-head-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.bbs-fp-head-time {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--bbs-fs-meta);
-  color: var(--bbs-ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-.bbs-fp-head-icon {
-  margin-right: 4px;
-}
-/* 头部小标签(召回、不一致):时间之后的小描边签,空间不够时时间先省略 */
-.bbs-fp-head-recall {
-  flex: 0 0 auto;
-  padding: 0 7px;
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius-pill);
-  font-size: var(--bbs-fs-badge);
-  line-height: 18px;
-  color: var(--bbs-ink-soft);
-  white-space: nowrap;
-}
-.bbs-fp-head-recall.is-failed {
-  color: var(--bbs-danger);
-  border-color: var(--bbs-danger);
-}
-.bbs-fp-head-recall.is-warn {
-  color: var(--bbs-warning);
-  border-color: var(--bbs-warning);
-}
-/* 楼号做成药丸,与主界面摘要卡的 #楼层 标签同款——面板一眼就与主界面同源 */
-.bbs-fp-floor {
-  flex: 0 0 auto;
-  box-sizing: border-box;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 8px;
-  border-radius: var(--bbs-radius-sm);
-  border: 1px solid var(--bbs-accent);
-  background: var(--bbs-accent-soft);
-  font-family: var(--bbs-font-mono);
-  font-size: var(--bbs-fs-badge);
-  font-weight: 600;
-  color: var(--bbs-accent);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-}
-/* 待摘/番外:退成中性描边,不抢强调色 */
-.bbs-fp-floor.is-pending,
-.bbs-fp-floor.is-omit {
-  color: var(--bbs-ink-muted);
-  border-color: var(--bbs-line);
-  background: var(--bbs-surface-2);
-}
-.bbs-fp-preview {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--bbs-fs-sm);
-  color: var(--bbs-ink-soft);
-}
-.bbs-fp-preview.is-muted {
-  color: var(--bbs-ink-muted);
-  font-style: italic;
-}
-/* 单楼摘要键生成中的旋转环(放在 IconButton 的插槽里) */
-.bbs-fp-spinner {
-  width: 13px;
-  height: 13px;
-  box-sizing: border-box;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: bbs-fp-spin 0.7s linear infinite;
-}
-@keyframes bbs-fp-spin {
-  to { transform: rotate(360deg); }
-}
+/* 卡片头首行：楼号、时间、小标签；次行是摘要的开头 */
+.bbs-fp-head-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.bbs-fp-floor { flex: 0 0 auto; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--bbs-ink); }
+.bbs-fp-floor.is-pending, .bbs-fp-floor.is-omit { color: var(--bbs-ink-muted); }
+.bbs-fp-head-time { min-width: 0; overflow: hidden; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; color: var(--bbs-ink-muted); }
+/* 小标签（召回、不一致）：空间不够时时间先省略 */
+.bbs-fp-head-recall { flex: 0 0 auto; padding: 0 9px; border-radius: var(--bbs-radius-pill); background: var(--bbs-tint); font-size: 12px; line-height: 20px; white-space: nowrap; color: var(--bbs-ink-soft); }
+.bbs-fp-head-recall.is-failed { background: var(--bbs-danger-soft); color: var(--bbs-danger); }
+.bbs-fp-head-recall.is-warn { background: var(--bbs-warning-soft); color: var(--bbs-warning); }
+.bbs-fp-preview { min-width: 0; overflow: hidden; font-size: 14px; white-space: nowrap; text-overflow: ellipsis; color: var(--bbs-ink-soft); }
+.bbs-fp-preview.is-muted { color: var(--bbs-ink-muted); }
+/* 单楼摘要键生成中的旋转环（放在 IconButton 的插槽里） */
+.bbs-fp-spinner { width: 13px; height: 13px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: bbs-fp-spin .7s linear infinite; }
+@keyframes bbs-fp-spin { to { transform: rotate(360deg); } }
 
-.bbs-fp-note {
-  margin: 0 0 10px;
-  padding: 6px 10px;
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-surface-2);
-  color: var(--bbs-ink-muted);
-  font-size: var(--bbs-fs-meta);
-  line-height: 1.6;
-  text-wrap: pretty;
-}
+.bbs-fp-note { margin: 0 0 8px; font-size: 13.5px; line-height: 1.7; text-wrap: pretty; color: var(--bbs-ink-muted); }
 
-/* 时间/地点 */
-.bbs-fp-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-.bbs-fp-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  min-height: 26px;
-  padding: 3px 11px;
-  border-radius: var(--bbs-radius-pill);
-  border: 1px solid transparent;
-  background: var(--bbs-accent-soft);
-  color: var(--bbs-accent);
-  font-size: var(--bbs-fs-meta);
-  font-weight: 500;
-  line-height: 1.4;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.bbs-fp-chip-icon {
-  flex: 0 0 auto;
-  font-size: 13px;
-}
-.bbs-fp-chip.is-btn {
-  min-height: var(--bbs-control-h-sm);
-  cursor: pointer;
-  transition: border-color var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-fp-chip.is-btn:hover {
-  border-color: var(--bbs-accent);
-}
-/* 沿用之前记录的地点:浅底、次要色,与本楼记录的地点区分 */
-.bbs-fp-chip.is-inherited {
-  background: var(--bbs-surface-2);
-  color: var(--bbs-ink-soft);
-}
+/* 时间、地点：点一下就能改 */
+.bbs-fp-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.bbs-fp-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 30px; padding: 4px 13px; border: 0; border-radius: 17px; background: var(--bbs-tint); color: var(--bbs-ink); font-size: 13px; font-variant-numeric: tabular-nums; line-height: 1.5; text-align: left; overflow-wrap: anywhere; }
+.bbs-fp-chip-icon { flex: 0 0 auto; font-size: 13px; color: var(--bbs-ink-muted); }
+.bbs-fp-chip.is-btn { min-height: var(--bbs-control-h-sm); cursor: pointer; }
+.bbs-fp-chip.is-btn:hover { background: var(--bbs-tint-2); }
+/* 沿用之前记录的地点：次要色，与本楼记录的地点区分 */
+.bbs-fp-chip.is-inherited { color: var(--bbs-ink-muted); }
 
-/* 正文:只读块与编辑 textarea 共用同一盒模型(消除切换跳动)。
-   关键——两者 font-size / line-height / padding / border 必须完全一致,只差背景/可编辑。 */
-.bbs-fp-text,
-.bbs-fp-textarea {
-  box-sizing: border-box;
-  display: block;
-  width: 100%;
-  margin: 0 0 10px;
-  padding: 9px 11px;
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius-sm);
-  font-family: var(--bbs-font-sans);
-  font-size: 13px;
-  line-height: 1.75;
-  letter-spacing: 0.02em;
-  color: var(--bbs-ink);
-  text-align: left;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-/* 只读态:抬起面(surface)像一枚静置的字段浮在 bg 外层卡上,悬停点亮强调边提示「可编辑」 */
-.bbs-fp-text {
-  background: var(--bbs-surface);
-}
-.bbs-fp-text.is-muted {
-  color: var(--bbs-ink-muted);
-  font-style: italic;
-}
-.bbs-fp-text.is-btn {
-  cursor: text;
-  transition: border-color var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-fp-text.is-btn:hover {
-  border-color: var(--bbs-accent);
-}
+/* 正文：只读块与编辑框共用同一盒模型（消除切换跳动），两者字号、行高、内边距、边宽必须完全一致。
+   只读时没有底色，左右外扩让文字和上下对齐；停上去才亮，表示可以点开编辑 */
+.bbs-fp-text, .bbs-fp-textarea { display: block; width: calc(100% + 24px); margin: 0 -12px; padding: 6px 12px; border: .5px solid transparent; border-radius: 12px; background: transparent; font: 400 16px/1.85 var(--bbs-font-reading); letter-spacing: .01em; color: var(--bbs-ink); text-align: left; white-space: pre-wrap; word-break: break-word; }
+.bbs-fp-text.is-muted { font: 400 14px/1.75 var(--bbs-font-sans); letter-spacing: 0; color: var(--bbs-ink-muted); }
+.bbs-fp-text.is-btn { cursor: text; transition: background var(--bbs-dur) var(--bbs-ease); }
+.bbs-fp-text.is-btn:hover { background: var(--bbs-tint); }
+/* 自动增高用 JS 按 scrollHeight 设高；隐藏滚动条避免拉高瞬间闪现，给个下限防空文本过扁 */
+.bbs-fp-textarea { min-height: 64px; border-color: var(--bbs-line-strong); background: var(--bbs-tint); overflow: hidden; }
+.bbs-fp-editrow-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 
-/* 正文编辑器:textarea 盒模型已与只读块统一(见上「正文」块),这里只加可拉伸 + 去掉底距(编辑器容器管间距) */
-.bbs-fp-texteditor {
-  margin-bottom: 10px;
-}
-.bbs-fp-textarea {
-  resize: vertical;
-  margin: 0;
-  /* autosize 用 JS 按 scrollHeight 设高;隐藏滚动条避免拉高瞬间闪现,给个下限防空文本过扁 */
-  min-height: 64px;
-  overflow: hidden;
-}
-.bbs-fp-editrow-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 6px;
-}
+/* 页脚：生成 / 重新生成摘要与删除摘要 */
+.bbs-fp-footer { margin-top: 16px; padding-top: 12px; border-top: .5px solid var(--bbs-line); }
+.bbs-fp-footer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* 删除入口：平时只是一枚安静的图标加字，靠右；悬停才浮现危险色 */
+.bbs-fp-delleaf { display: inline-flex; align-items: center; gap: 6px; min-height: var(--bbs-control-h-sm); margin: 0 -8px 0 auto; padding: 5px 12px; border: 0; border-radius: var(--bbs-radius-pill); background: transparent; color: var(--bbs-ink-muted); font-size: 13px; cursor: pointer; }
+.bbs-fp-delleaf:hover:not(:disabled) { background: var(--bbs-danger-soft); color: var(--bbs-danger); }
+.bbs-fp-delleaf:disabled { opacity: .55; }
+.bbs-fp-confirm-text { flex: 1 1 auto; min-width: 0; font-size: 14px; color: var(--bbs-ink); }
 
-/* 页脚:生成 / 重新生成摘要与删除摘要 */
-.bbs-fp-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 14px;
-  padding-top: 10px;
-  border-top: 1px solid var(--bbs-line);
-}
-.bbs-fp-footer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-/* 删除入口:平时只是一枚安静的图标+字,靠右不抢眼;hover 才浮现危险色 */
-.bbs-fp-delleaf {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: var(--bbs-control-h-sm);
-  padding: 5px 10px;
-  border: 0;
-  border-radius: var(--bbs-radius-sm);
-  background: transparent;
-  color: var(--bbs-ink-muted);
-  font-size: var(--bbs-fs-meta);
-  cursor: pointer;
-  transition:
-    color var(--bbs-dur) var(--bbs-ease),
-    background var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-fp-delleaf:hover:not(:disabled) {
-  color: var(--bbs-danger);
-  background: var(--bbs-danger-soft);
-}
-.bbs-fp-delleaf:disabled {
-  opacity: 0.55;
-}
-/* 两步确认:提示文字 + 取消(通用小按钮)+ 删除(危险色实心,文字色随主题) */
-.bbs-fp-confirm-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: var(--bbs-fs-meta);
-  color: var(--bbs-ink-soft);
-}
-.bbs-fp-confirm-cancel {
-  flex: 0 0 auto;
-}
-.bbs-fp-confirm-ok {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: var(--bbs-control-h-sm);
-  padding: 5px 12px;
-  border: 1px solid var(--bbs-danger);
-  border-radius: 9px;
-  background: var(--bbs-danger);
-  /* 危险色上的文字色随主题:夜间危险色较浅,用深色字 */
-  color: var(--bbs-danger-ink);
-  font-size: var(--bbs-fs-meta);
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-fp-confirm-ok:hover:not(:disabled) {
-  opacity: 0.9;
-}
-.bbs-fp-confirm-ok:disabled {
-  opacity: 0.55;
-}
-
-/* 手机与触屏:可点的标签和页脚按钮加高到 40px */
-@media (max-width: 640px), (pointer: coarse) {
-  .bbs-fp-chip.is-btn,
-  .bbs-fp-delleaf,
-  .bbs-fp-confirm-ok {
-    min-height: 40px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bbs-fp-spinner {
-    animation-duration: 1.4s;
-  }
-}
+@media (prefers-reduced-motion: reduce) { .bbs-fp-spinner { animation-duration: 1.4s; } }
 </style>

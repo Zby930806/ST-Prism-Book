@@ -157,110 +157,25 @@ function numVal(ev: Event): JsonValue {
 </template>
 
 <style scoped>
-.bbs-jte {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.bbs-jte-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.bbs-jte-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.bbs-jte-key {
-  flex: 0 1 34%;
-  min-width: 0;
-  font-weight: 500;
-}
-.bbs-jte-idx {
-  flex: 0 0 auto;
-  font-family: var(--bbs-font-mono);
-  font-size: 11px;
-  color: var(--bbs-ink-muted);
-  min-width: 30px;
-}
+.bbs-jte { display: flex; flex-direction: column; gap: 8px; }
+.bbs-jte-field { display: flex; flex-direction: column; gap: 6px; }
+.bbs-jte-row { display: flex; align-items: center; gap: 6px; }
+.bbs-jte-key { flex: 0 1 34%; min-width: 0; font-weight: 500; }
+.bbs-jte-idx { flex: 0 0 auto; min-width: 30px; font: 12px/1.5 var(--bbs-font-mono); color: var(--bbs-ink-muted); }
 /* 类型选择:自绘下拉(BbsSelect),窄一档以配合紧凑行。
    类名落在组件根 .bbs-select-box 上,带父级压过它自带的 width:100%(同特异度会看打包顺序,不可靠) */
-.bbs-jte-row .bbs-jte-type {
-  flex: 0 0 auto;
-  width: 74px;
-}
-.bbs-jte-type :deep(.bbs-select-trigger) {
-  padding: 6px 8px;
-  font-size: 12px;
-}
-.bbs-jte-val {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.bbs-jte-bool {
-  flex: 1 1 auto;
-  align-self: stretch;
-  padding: 7px 16px;
-  border: 1px solid var(--bbs-line-strong);
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-surface-2);
-  color: var(--bbs-ink-muted);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.bbs-jte-bool.on {
-  background: var(--bbs-accent-soft);
-  border-color: var(--bbs-accent);
-  color: var(--bbs-accent);
-}
+.bbs-jte-row .bbs-jte-type { flex: 0 0 auto; width: 84px; }
+.bbs-jte-type :deep(.bbs-select-trigger) { padding: 7px 10px; font-size: 13px; }
+.bbs-jte-val { flex: 1 1 auto; min-width: 0; }
+.bbs-jte-bool { flex: 1 1 auto; align-self: stretch; min-height: 42px; padding: 7px 16px; border: 0; border-radius: 12px; background: var(--bbs-tint); color: var(--bbs-ink-muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+.bbs-jte-bool.on { background: var(--bbs-accent-soft); color: var(--bbs-accent); }
 /* 容器项(对象/数组):本行值位只标个类型,真正内容在下方缩进块 */
-.bbs-jte-containertag {
-  flex: 1 1 auto;
-  font-size: 11px;
-  color: var(--bbs-ink-muted);
-  font-style: italic;
-}
-.bbs-jte-del {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: 0;
-  border-radius: var(--bbs-radius-sm);
-  background: transparent;
-  color: var(--bbs-ink-muted);
-  cursor: pointer;
-  font-size: 13px;
-}
-.bbs-jte-del:hover {
-  background: var(--bbs-danger-soft);
-  color: var(--bbs-danger);
-}
+.bbs-jte-containertag { flex: 1 1 auto; padding-left: 8px; font-size: 13px; color: var(--bbs-ink-muted); }
+.bbs-jte-del { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--bbs-ink-muted); font-size: 13px; cursor: pointer; }
+.bbs-jte-del:hover { background: var(--bbs-danger-soft); color: var(--bbs-danger); }
 /* 嵌套子块:左缘细线 + 缩进,表达层级从属 */
-.bbs-jte-nest {
-  margin-left: 6px;
-  padding-left: 12px;
-  border-left: 1px solid var(--bbs-line);
-}
-.bbs-jte-add {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 12px;
-  border: 1px dashed var(--bbs-line-strong);
-  border-radius: var(--bbs-radius-sm);
-  background: transparent;
-  color: var(--bbs-ink-muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-.bbs-jte-add:hover {
-  border-color: var(--bbs-accent);
-  color: var(--bbs-accent);
-}
+.bbs-jte-nest { margin-left: 6px; padding-left: 14px; border-left: 1px solid var(--bbs-line-strong); }
+.bbs-jte-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: var(--bbs-control-h-sm); padding: 5px 14px; border: 0; border-radius: var(--bbs-radius-pill); background: var(--bbs-tint); color: var(--bbs-ink-soft); font-size: 13px; cursor: pointer; }
+.bbs-jte-add:hover { background: var(--bbs-tint-2); color: var(--bbs-ink); }
+@media (max-width: 640px) { .bbs-jte-row { flex-wrap: wrap; } .bbs-jte-key { flex: 1 1 40%; } .bbs-jte-val, .bbs-jte-bool { order: 5; flex: 1 1 100%; } .bbs-jte-del { width: 40px; height: 40px; } }
 </style>

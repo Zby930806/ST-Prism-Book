@@ -2,6 +2,7 @@
 /** 编辑建议后再应用：与模型输出用同一套校验（normalizeEdit），不合格时在弹窗中说明原因。 */
 import { computed, ref, watch } from 'vue';
 import Icon from '@/components/Icon.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import ModalShell from '@/components/ModalShell.vue';
 import { KIND_LABELS, normalizeEdit } from '@/worldbook/protocol';
 import { entryContent, entryKeys } from '@/worldbook/entries';
@@ -52,8 +53,8 @@ function submit(apply: boolean) {
         <span v-if="currentKeys" class="bbs-field-hint">现有关键词：{{ currentKeys }}</span>
       </label>
       <label v-if="kind === 'replace'" class="bbs-modal-field">
-        <span class="bbs-modal-label">原文片段（与条目原文逐字一致，只出现一次）</span>
-        <textarea v-model="form.find" v-autosize class="bbs-input bbs-modal-autogrow" rows="1" :maxlength="L.find" />
+        <span class="bbs-modal-label">原文片段<InfoTip label="原文片段" text="要与条目原文逐字一致，并且只出现一次。" /></span>
+        <textarea v-model="form.find" v-autosize aria-label="原文片段" class="bbs-input bbs-modal-autogrow" rows="1" :maxlength="L.find" />
       </label>
       <label v-if="contentLabel" class="bbs-modal-field">
         <span class="bbs-modal-label">{{ contentLabel }}</span>
@@ -75,8 +76,7 @@ function submit(apply: boolean) {
 </template>
 
 <style scoped>
-.wb-edit-target { margin: 0 0 10px; font-size: 13px; color: var(--bbs-ink-soft); overflow-wrap: anywhere; }
+.wb-edit-target { margin: 0; font-size: 14px; color: var(--bbs-ink-soft); overflow-wrap: anywhere; }
 .wb-edit-content { min-height: 120px; max-height: 320px; overflow-y: auto; }
-.wb-edit-current { margin-top: 6px; }
-.wb-edit-text { max-height: 220px; margin: 6px 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.8; color: var(--bbs-ink-soft); }
+.wb-edit-text { max-height: 220px; margin: 0 0 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 15px/1.85 var(--bbs-font-reading); color: var(--bbs-ink-soft); }
 </style>

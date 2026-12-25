@@ -20,10 +20,12 @@ function jump(event: Event) {
   </nav>
 </template>
 <style scoped>
-.bbs-summary-pager { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; margin:15px 0 5px; padding:6px 0; border-top:1px solid var(--bbs-line); border-bottom:1px solid var(--bbs-line); font-size:12px; color:var(--bbs-ink-muted); }
-.bbs-summary-pager label { display:flex; align-items:center; gap:4px; }
-.bbs-summary-pager input { width:46px; min-height:34px; padding:4px; border:1px solid var(--bbs-line); text-align:center; border-radius:6px; background:var(--bbs-surface); font-size:12px; }
-.bbs-summary-pager button { min-height:38px; padding:7px 10px; border:0; background:transparent; font-size:12px; color:var(--bbs-ink-soft); }
-.bbs-summary-pager button:hover { background:var(--bbs-surface-2); color:var(--bbs-accent); }
-@media(max-width:360px) { .bbs-pager-total { display:none; } }
+/* 像书的页码：居中一行，不画框 */
+.bbs-summary-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 18px; padding: 18px 0; font-size: 13px; color: var(--bbs-ink-muted); }
+.bbs-summary-pager label { display: flex; align-items: center; gap: 6px; }
+.bbs-summary-pager input { width: 44px; min-height: 32px; padding: 0; border-radius: 10px; font-size: 14px; text-align: center; }
+.bbs-summary-pager .bbs-btn { min-height: var(--bbs-control-h); background: transparent; font-size: 13.5px; color: var(--bbs-ink-soft); }
+.bbs-summary-pager .bbs-btn:hover:not(:disabled) { background: var(--bbs-tint); color: var(--bbs-ink); }
+@media (max-width: 640px) { .bbs-summary-pager { gap: 4px 8px; } }
+@media (max-width: 400px) { .bbs-pager-total { display: none; } }
 </style>

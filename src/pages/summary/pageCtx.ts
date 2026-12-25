@@ -198,7 +198,7 @@ export function createSummaryPage() {
     const plan = batchPlan.value;
     if (!plan) return '';
     if (!plan.liteSteps) return '按当前数字没有可合并的较早楼层，将全部逐层摘要。';
-    return `较早的 ${plan.liteFloors} 层合并为 ${plan.liteSteps} 次请求，只记录摘要和时间；其余 ${plan.fullFloors} 层逐层摘要并记录状态。共 ${plan.steps.length} 次摘要请求，另按设置合并为总结。`;
+    return `共 ${plan.steps.length} 次请求：较早的 ${plan.liteFloors} 层合并为 ${plan.liteSteps} 次，只写摘要，不记录人物、物品、计划等状态；其余 ${plan.fullFloors} 层逐层摘要。`;
   });
   /** 点击概览不含等待。传入数组时只补所选楼层，传入 all 时含等待。 */
   function openBatchConfirm(floors?: unknown) {

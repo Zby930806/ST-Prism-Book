@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="T extends string">
 import Icon from '@/components/Icon.vue';
+import { bottomAt } from '@/composables/fixedAnchor';
 import { useBackLayer } from '@/composables/useBackLayer';
 import { modalHost } from '@/state/ui';
 import { computed, onBeforeUnmount, ref, useId } from 'vue';
@@ -24,6 +25,8 @@ const props = defineProps<{
   options: { value: T; label: string; icon?: string }[];
   /** 无障碍名称(行标题是纯文本 span,与控件无 label 关联,靠它补上) */
   ariaLabel?: string;
+  /** 还没有选时显示的字 */
+  placeholder?: string;
 }>();
 const emit = defineEmits<{ (e: 'update:modelValue', v: T): void }>();
 
@@ -35,6 +38,8 @@ const menuStyle = ref<Record<string, string>>({});
 const activeIndex = ref(0);
 /** 菜单与选项的 id：触发器用 aria-controls / aria-activedescendant 指向它们，读屏能报出高亮项。 */
 const listId = useId();
+let scrollRoot: Node | null = null;
+let openedAt = 0;
 const optionId = (i: number) => `${listId}-opt-${i}`;
 
 const current = computed(() => props.options.find(o => o.value === props.modelValue) ?? null);
@@ -57,7 +62,7 @@ function openMenu() {
     width: `${rect.width}px`,
     maxHeight: `${Math.max(96, Math.min(MENU_MAX_HEIGHT, space))}px`,
     ...(upward
-      ? { top: 'auto', bottom: `${window.innerHeight - rect.top + MENU_GAP}px` }
+      ? { top: 'auto', bottom: bottomAt(rect.top - MENU_GAP) }
       : { top: `${rect.bottom + MENU_GAP}px`, bottom: 'auto' }),
   };
   activeIndex.value = Math.max(
@@ -68,7 +73,11 @@ function openMenu() {
   document.addEventListener('mousedown', onDocMousedown, true);
   document.addEventListener('keydown', onDocKeydown, true);
   // 菜单是视口级 fixed,不随内容滚动;滚动/缩放时直接关掉,比重算位置干净。
-  document.addEventListener('scroll', closeOnViewportChange, true);
+  // scroll 事件不会传出 shadow root:宝书窗口里的滚动在 shadow root 上听,聊天区的在 document 上听。
+  openedAt = performance.now();
+  scrollRoot = el.getRootNode();
+  scrollRoot.addEventListener('scroll', closeOnScroll, true);
+  document.addEventListener('scroll', closeOnScroll, true);
   window.addEventListener('resize', closeOnViewportChange);
 }
 
@@ -77,12 +86,20 @@ function closeMenu(restoreFocus = false) {
   open.value = false;
   document.removeEventListener('mousedown', onDocMousedown, true);
   document.removeEventListener('keydown', onDocKeydown, true);
-  document.removeEventListener('scroll', closeOnViewportChange, true);
+  scrollRoot?.removeEventListener('scroll', closeOnScroll, true);
+  scrollRoot = null;
+  document.removeEventListener('scroll', closeOnScroll, true);
   window.removeEventListener('resize', closeOnViewportChange);
   if (restoreFocus) trigger.value?.focus();
 }
 
 function closeOnViewportChange() {
+  closeMenu();
+}
+
+function closeOnScroll(event: Event) {
+  // 菜单自己在滚,或点开时页面的惯性滚动还没停,都不收起
+  if (performance.now() - openedAt < 200 || (menu.value && event.composedPath().includes(menu.value))) return;
   closeMenu();
 }
 
@@ -168,7 +185,7 @@ useBackLayer(() => open.value, () => closeMenu(true));
     >
       <span class="bbs-select-current">
         <Icon v-if="current?.icon" :name="current.icon" :size="14" />
-        <span class="bbs-select-label">{{ current?.label ?? modelValue }}</span>
+        <span class="bbs-select-label" :class="{ 'is-placeholder': !current && !modelValue }">{{ current?.label ?? (modelValue || placeholder) }}</span>
       </span>
       <Icon name="chevron" class="bbs-select-caret" :class="{ 'is-open': open }" :size="12" />
     </button>
@@ -201,56 +218,15 @@ useBackLayer(() => open.value, () => closeMenu(true));
 </template>
 
 <style scoped>
-.bbs-select-box {
-  width: 100%;
-  min-width: 0;
-}
-.bbs-select-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  min-height: var(--bbs-control-h);
-  padding: 7px 10px;
-  border: 1px solid var(--bbs-control-border);
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-surface);
-  color: var(--bbs-ink);
-  font-family: var(--bbs-font-sans);
-  font-size: 13px;
-  line-height: 1.5;
-  cursor: pointer;
-  transition:
-    border-color var(--bbs-dur) var(--bbs-ease),
-    background var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-select-trigger:hover {
-  background: var(--bbs-surface-2);
-}
-.bbs-select-trigger:focus-visible {
-  outline: 2px solid var(--bbs-accent);
-  outline-offset: 1px;
-}
-.bbs-select-current {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.bbs-select-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bbs-select-caret {
-  flex: none;
-  color: var(--bbs-ink-soft);
-  transition: transform var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-select-caret.is-open {
-  transform: rotate(180deg);
-}
+.bbs-select-box { width: 100%; min-width: 0; }
+.bbs-select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 42px; padding: 7px 14px; border: .5px solid var(--bbs-line-strong); border-radius: 12px; background: var(--bbs-tint); color: var(--bbs-ink); font-size: 14px; line-height: 1.5; text-align: left; cursor: pointer; }
+.bbs-select-trigger:hover { background: var(--bbs-tint-2); }
+.bbs-select-trigger:focus-visible { outline: 2px solid var(--bbs-accent); outline-offset: 1px; }
+.bbs-select-current { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.bbs-select-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bbs-select-label.is-placeholder { color: var(--bbs-ink-muted); }
+.bbs-select-caret { flex: none; color: var(--bbs-ink-soft); transition: transform var(--bbs-dur) var(--bbs-ease); }
+.bbs-select-caret.is-open { transform: rotate(180deg); }
 
 /* 菜单 Teleport 到 modalHost(scoped 样式在同 shadow root 内照常生效) */
 .bbs-select-menu {
@@ -261,40 +237,17 @@ useBackLayer(() => open.value, () => closeMenu(true));
      故显式抬高,不依赖插入顺序。 */
   z-index: 10003;
   margin: 0;
-  padding: 4px;
+  padding: 6px;
   list-style: none;
   overflow-y: auto;
+  border: .5px solid var(--bbs-line-strong);
+  border-radius: 18px;
   background: var(--bbs-surface);
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius);
-  box-shadow: var(--bbs-shadow);
+  box-shadow: var(--bbs-float-shadow);
 }
-.bbs-select-option {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
-  border-radius: var(--bbs-radius-sm);
-  font-size: 13px;
-  color: var(--bbs-ink);
-  cursor: pointer;
-}
-.bbs-select-option.is-active {
-  background: var(--bbs-surface-2);
-}
-.bbs-select-option.is-selected {
-  color: var(--bbs-accent);
-  font-weight: 600;
-}
-.bbs-select-option-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bbs-select-check {
-  flex: none;
-  color: var(--bbs-accent);
-}
+.bbs-select-option { display: flex; align-items: center; gap: 6px; min-height: var(--bbs-control-h); padding: 4px 12px; border-radius: 12px; font-size: 14px; color: var(--bbs-ink); cursor: pointer; }
+.bbs-select-option.is-active { background: var(--bbs-tint); }
+.bbs-select-option.is-selected { font-weight: 600; color: var(--bbs-accent); }
+.bbs-select-option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bbs-select-check { flex: none; color: var(--bbs-accent); }
 </style>

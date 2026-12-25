@@ -2,7 +2,7 @@
 /**
  * 信息差：谁知道什么。未结案条目可结案或删除，已结案条目可重开或删除。
  * 默认收起，避免打开角色页就看到剧透；折叠状态存 localStorage（bbs.ui.secretsCollapsed.v1）。
- * 在场的不知情角色会在注入时收到提醒；仅本地记录或注入设置里关闭信息差（或它依赖的 NPC 名册、场景信息）时，标题行显示提醒。
+ * 在场的不知情角色会在注入时收到提醒；注入设置里关闭信息差（或它依赖的 NPC 名册、场景信息）时，标题行显示「未注入正文」。
  */
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import IconButton from '@/components/IconButton.vue';
@@ -23,8 +23,6 @@ function toggleFold() {
   collapsed.value = !collapsed.value;
   persistCollapsed(COLLAPSE_KEY, collapsed.value);
 }
-// 信息差依赖 NPC 名册的在场判定:名册或场景信息关闭时同样不发送(与注入的条件一致)
-const localNote = computed(() => blockLocalNote('secrets'));
 const openSecrets = computed(() => memory.secrets.filter(s => s.status === 'open'));
 const resolvedSecrets = computed(() => memory.secrets.filter(s => s.status === 'resolved'));
 function secretMeta(s: MemSecret): string {
@@ -53,13 +51,11 @@ function confirmRemove() {
 <template>
   <NpcFoldSection
     title="信息差"
-    section-class="bbs-secret-section"
     :count="openSecrets.length"
     :foldable="foldable"
     :collapsed="collapsed"
-    :warning="localNote"
-    empty-hint="摘要记录正文中明确的隐瞒，以及重要事件发生时角色不在场的情况。"
-    :note="localNote ? undefined : '注入正文时提醒在场的不知情角色。'"
+    tip="摘要记录正文中明确的隐瞒，以及重要事件发生时角色不在场的情况。注入正文时，提醒在场的角色对哪些事不知情。"
+    :warning="blockLocalNote('secrets')"
     @toggle="toggleFold"
   >
     <div v-if="openSecrets.length" class="bbs-life-group">
@@ -93,11 +89,11 @@ function confirmRemove() {
     @confirm="confirmRemove"
     @cancel="removing = null"
   >
-    删除「{{ removing ? labelSnippet(removing.content, 24) : '' }}」？这项修改单独保存，重新摘要或重抽后仍然保留。
+    删除「{{ removing ? labelSnippet(removing.content, 24) : '' }}」？重新摘要后也不会恢复。
   </ConfirmDialog>
 </template>
 
 <style scoped>
 .bbs-life-group { display: flex; flex-direction: column; }
-.bbs-secret-subhead { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--bbs-ink-muted); }
+.bbs-secret-subhead { margin: 18px 0 8px; font-size: 15px; font-weight: 600; color: var(--bbs-ink); }
 </style>

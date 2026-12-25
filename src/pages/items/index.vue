@@ -9,9 +9,11 @@ import StatRow from '@/components/StatRow.vue';
 import SummaryOnlyNotice from '@/components/SummaryOnlyNotice.vue';
 import { appendOpToLatestLeaf, editItem } from '@/memory/apply';
 import { derivedMeta, memory } from '@/memory/store';
+import { openBook } from '@/state/ui';
 import { computed, ref } from 'vue';
 
 const newName = ref('');
+const nameInput = ref<HTMLInputElement | null>(null);
 // 仅本页视图筛选，不参与记忆写入或注入。
 const search = ref('');
 const carryFilter = ref<'all' | 'carried' | 'stored'>('all');
@@ -94,8 +96,8 @@ function saveEdit() {
 
 <template>
   <section class="bbs-page bbs-ledger">
-    <PageHeader icon="items" title="物品" description="摘要时记录的物品，分为随身携带和存放在别处两类，可手动补录和修改。" />
-    <SummaryOnlyNotice subject="物品清单与变动" />
+    <PageHeader title="物品" tip="摘要时自动记录剧情中的物品，也可以手动添加和修改。手动改动单独保存，重新摘要或重抽后仍然保留。" />
+    <SummaryOnlyNotice />
 
     <StatRow
       label="物品概览"
@@ -104,17 +106,16 @@ function saveEdit() {
         { value: carriedCount, label: '随身' },
         { value: memory.items.length - carriedCount, label: '存放' },
       ]"
-      :note="hasLeaf ? '手动修改单独保存，重新摘要或重抽后仍然保留' : '生成摘要后可手动补录'"
     />
 
     <div class="bbs-additem">
       <label class="bbs-additem-field">
-        <span>补录一件物品</span>
-        <input v-model="newName" class="bbs-input" type="text"
-          :placeholder="hasLeaf ? '输入物品名称…' : '需先有摘要才能手动添加'"
+        <span>物品名称</span>
+        <input ref="nameInput" v-model="newName" class="bbs-input" type="text"
+          :placeholder="hasLeaf ? '如：青铜钥匙' : '生成第一条摘要后才能添加'"
           :disabled="!hasLeaf" @keydown.enter="addItem" />
       </label>
-      <button class="bbs-btn bbs-btn-primary" type="button" :disabled="!hasLeaf || !newName.trim()" @click="addItem"><Icon name="plus" />添加</button>
+      <button class="bbs-btn bbs-btn-primary" type="button" :disabled="!hasLeaf || !newName.trim()" @click="addItem"><Icon name="plus" />添加物品</button>
     </div>
 
     <div v-if="memory.items.length" class="bbs-filterbar">
@@ -124,13 +125,12 @@ function saveEdit() {
         <button type="button" class="bbs-filter-tab" :aria-pressed="carryFilter === 'carried'" @click="carryFilter = 'carried'">随身</button>
         <button type="button" class="bbs-filter-tab" :aria-pressed="carryFilter === 'stored'" @click="carryFilter = 'stored'">存放</button>
       </div>
-      <span class="bbs-results" role="status">显示 {{ visibleItems.length }} / {{ memory.items.length }} 种</span>
+      <span v-if="visibleItems.length < memory.items.length" class="bbs-results" role="status">显示 {{ visibleItems.length }} / {{ memory.items.length }} 种</span>
     </div>
 
     <div v-if="visibleItems.length" class="bbs-item-list">
       <article v-for="it in visibleItems" :key="it.id" class="bbs-item">
         <div class="bbs-item-head">
-          <span class="bbs-item-symbol"><Icon :name="it.carried === false ? 'scenes' : 'items'" /></span>
           <div class="bbs-item-main">
             <span class="bbs-item-name" :title="it.name">{{ it.name }}</span>
             <span v-if="typeof it.qty === 'number'" class="bbs-item-qty">×{{ it.qty }}</span>
@@ -142,15 +142,18 @@ function saveEdit() {
         </div>
         <div class="bbs-item-detail">
           <span class="bbs-item-status" :class="{ stored: it.carried === false }">{{ it.carried === false ? '存放' : '随身' }}</span>
-          <span v-if="it.carried === false" class="bbs-item-loc"><Icon name="scenes" />{{ it.location || '未注明地点' }}</span>
+          <span v-if="it.carried === false" class="bbs-item-loc">{{ it.location || '未注明地点' }}</span>
         </div>
         <p v-if="it.desc" class="bbs-item-desc">{{ it.desc }}</p>
       </article>
     </div>
-    <EmptyState v-else-if="memory.items.length" icon="search" title="没有找到匹配的物品" text="请更换关键词，或切换到「全部」。">
+    <EmptyState v-else-if="memory.items.length" title="没有找到匹配的物品">
       <button class="bbs-btn" type="button" @click="search = ''; carryFilter = 'all'">清除筛选</button>
     </EmptyState>
-    <EmptyState v-else icon="items" title="暂无物品" :text="'摘要会自动记录剧情中出现的物品。' + (hasLeaf ? '也可在上方手动补录。' : '生成第一条摘要后可手动补录。')" />
+    <EmptyState v-else title="暂无物品">
+      <button v-if="hasLeaf" class="bbs-btn" type="button" @click="nameInput?.focus()">添加物品</button>
+      <button v-else class="bbs-btn" type="button" @click="openBook('summary')">前往摘要页</button>
+    </EmptyState>
 
     <!-- 编辑弹窗:Teleport 出滚动容器,见 ModalMask -->
     <ModalShell :open="!!editing" title="编辑物品" @close="cancelEdit">
@@ -160,20 +163,20 @@ function saveEdit() {
           <input v-model="editing.name" class="bbs-input" type="text" placeholder="物品名" />
         </label>
         <label class="bbs-modal-field">
-          <span class="bbs-modal-label">数量（留空则维持原值）</span>
-          <input v-model="editing.qty" class="bbs-input" type="number" min="0" placeholder="留空不修改已有数量" />
+          <span class="bbs-modal-label">数量</span>
+          <input v-model="editing.qty" class="bbs-input" type="number" min="0" placeholder="留空则不修改" />
         </label>
         <label class="bbs-modal-field bbs-modal-check">
           <input v-model="editing.carried" type="checkbox" />
-          <span class="bbs-modal-label">随身携带（取消勾选可指定存放地）</span>
+          <span class="bbs-modal-label">随身携带</span>
         </label>
         <label v-if="!editing.carried" class="bbs-modal-field">
           <span class="bbs-modal-label">存放地点</span>
           <input v-model="editing.location" class="bbs-input" type="text" placeholder="如：武器库、家中" />
         </label>
         <label class="bbs-modal-field">
-          <span class="bbs-modal-label">描述</span>
-          <textarea v-model="editing.desc" class="bbs-input bbs-modal-textarea" rows="3" placeholder="可选"></textarea>
+          <span class="bbs-modal-label">描述（可选）</span>
+          <textarea v-model="editing.desc" class="bbs-input bbs-modal-textarea" rows="3"></textarea>
         </label>
       </template>
       <template #footer>
@@ -191,34 +194,35 @@ function saveEdit() {
       @confirm="confirmRemove"
       @cancel="removing = null"
     >
-      删除「{{ removing?.name }}」？这项修改单独保存，重新摘要或重抽后仍然保留。
+      删除「{{ removing?.name }}」？重新摘要后也不会恢复。
     </ConfirmDialog>
   </section>
 </template>
 
 <style scoped>
-
 /* 页面外壳（统计行、搜索、筛选、图标按钮、空状态）在 base.css 的 .bbs-ledger 中统一定义。 */
 
-.bbs-additem { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 24px; }
-.bbs-additem-field { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 8px; }
-.bbs-additem-field > span { font-size: 12px; font-weight: 600; color: var(--bbs-ink-soft); }
-.bbs-additem-field .bbs-input { width: 100%; }
-.bbs-additem > .bbs-btn { flex-shrink: 0; }
-.bbs-results { font-size: 11px; color: var(--bbs-ink-muted); flex-basis: 100%; }
-.bbs-item-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 12px; }
-.bbs-item { min-width: 0; padding: 16px; border: 1px solid var(--bbs-line); border-radius: 15px; background: var(--bbs-surface); box-shadow: var(--bbs-card-shadow); }
-.bbs-item:hover { border-color: var(--bbs-line-strong); }
+.bbs-additem { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 26px; }
+.bbs-additem-field { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 6px; }
+.bbs-additem-field > span { font-size: 13px; color: var(--bbs-ink-soft); }
+.bbs-additem > .bbs-btn { flex-shrink: 0; min-height: 42px; }
+.bbs-results { flex-basis: 100%; font-size: 13px; color: var(--bbs-ink-muted); }
+
+/* 一件物品一条：名字当小标题，上面一条细线，不画框 */
+.bbs-item-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 0 48px; }
+.bbs-item { min-width: 0; padding: 20px 0 24px; border-top: .5px solid var(--bbs-line); }
 .bbs-item-head { display: flex; align-items: flex-start; gap: 10px; }
-.bbs-item-symbol { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 34px; height: 34px; border-radius: 11px; background: var(--bbs-accent-soft); color: var(--bbs-accent); font-size: 18px; }
-.bbs-item-main { display: flex; align-items: baseline; flex: 1; flex-wrap: wrap; gap: 5px 8px; min-width: 0; padding-top: 5px; }
-.bbs-item-name { min-width: 0; font-size: 15px; font-weight: 650; line-height: 1.6; overflow-wrap: anywhere; }
-.bbs-item-qty { flex-shrink: 0; padding: 1px 7px; border-radius: 6px; background: var(--bbs-surface-2); font-size: 12px; color: var(--bbs-accent); font-variant-numeric: tabular-nums; }
-.bbs-item-acts { display: inline-flex; flex-shrink: 0; gap: 2px; }
-.bbs-item-detail { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-top: 12px; font-size: 11px; }
-.bbs-item-status { padding: 3px 8px; border-radius: 6px; background: var(--bbs-accent-soft); color: var(--bbs-accent); }
-.bbs-item-status.stored { background: var(--bbs-warning-soft); color: var(--bbs-warning); }
-.bbs-item-loc { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; overflow-wrap: anywhere; color: var(--bbs-ink-muted); }
-.bbs-item-desc { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--bbs-line); font-size: 13px; line-height: 1.8; color: var(--bbs-ink-soft); overflow-wrap: anywhere; white-space: pre-wrap; }
-@media (max-width: 480px) { .bbs-item { padding: 13px; } .bbs-item-symbol { display: none; } .bbs-item-head { gap: 5px; } }
+.bbs-item-main { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
+.bbs-item-name { min-width: 0; font: 600 21px/1.5 var(--bbs-font-reading); letter-spacing: .02em; overflow-wrap: anywhere; }
+.bbs-item-qty { flex-shrink: 0; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
+.bbs-item-acts { display: inline-flex; flex-shrink: 0; gap: 2px; margin: -2px -10px 0 0; }
+.bbs-item-detail { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; font-size: 13px; color: var(--bbs-ink-muted); }
+.bbs-item-loc { min-width: 0; overflow-wrap: anywhere; }
+.bbs-item-desc { margin: 6px 0 0; font-size: 14.5px; line-height: 1.75; color: var(--bbs-ink-soft); overflow-wrap: anywhere; white-space: pre-wrap; }
+/* 操作键平时不占眼睛：鼠标停在条目上、或键盘走到时才出现；触屏一直显示 */
+@media (hover: hover) {
+  .bbs-item-acts { opacity: 0; transition: opacity .15s; }
+  .bbs-item:hover .bbs-item-acts, .bbs-item-acts:focus-within { opacity: 1; }
+}
+@media (max-width: 640px) { .bbs-item { padding: 18px 0 22px; } }
 </style>

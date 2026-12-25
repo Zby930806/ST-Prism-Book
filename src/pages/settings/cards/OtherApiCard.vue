@@ -44,7 +44,6 @@ function goToWorldbookApi() {
 
 <template>
   <Collapsible class="prism-settings-card" title="札记与规划 API" :open="false">
-    <p class="prism-card-intro">双子札记、创作规划和世界书使用各自的 API，不借用摘要或正文的 API。此处显示配置状态，修改请前往对应页面。</p>
     <ul class="prism-api-list">
       <li class="prism-api-row">
         <div class="prism-api-text">
@@ -84,65 +83,18 @@ function goToWorldbookApi() {
         </button>
       </li>
     </ul>
-    <p class="bbs-field-hint">札记 API 位于札记页底部「独立 API 设置」；规划 API 位于摘要页「创作规划 › 修改或重新生成规划 › 规划 API 设置」；世界书 API 位于世界书页底部「API 设置」。规划和世界书默认使用札记的 API。</p>
   </Collapsible>
 </template>
 
 <style scoped>
-.prism-api-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.prism-api-row:first-child {
-  padding-top: 0;
-}
-.prism-api-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--bbs-line);
-}
-.prism-api-text {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1 1 220px;
-  min-width: 0;
-}
-.prism-api-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  min-width: 0;
-}
-.prism-api-state {
-  flex: 0 0 auto;
-  padding: 1px 8px;
-  border-radius: var(--bbs-radius-pill);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.6;
-}
-.prism-api-state.is-ready {
-  color: var(--bbs-accent);
-  background: var(--bbs-accent-soft);
-}
-.prism-api-state.is-missing {
-  color: var(--bbs-warning);
-  background: var(--bbs-warning-soft);
-}
-.prism-api-model {
-  min-width: 0;
-  color: var(--bbs-ink-muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.prism-api-list + .bbs-field-hint {
-  margin-top: 12px;
-}
+.prism-api-list { margin: 0; padding: 0; list-style: none; }
+.prism-api-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 0; }
+.prism-api-row + .prism-api-row { border-top: .5px solid var(--bbs-line); }
+.prism-api-row:first-child { padding-top: 4px; }
+.prism-api-row:last-child { padding-bottom: 0; }
+.prism-api-text { flex: 1 1 220px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.prism-api-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; font-size: 13px; }
+.prism-api-state { flex: 0 0 auto; color: var(--bbs-ink-soft); }
+.prism-api-state.is-missing { color: var(--bbs-warning); }
+.prism-api-model { min-width: 0; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
 </style>

@@ -30,15 +30,15 @@ const blocks = computed(() => parseDiscussionText(props.text));
 .dt { min-width: 0; overflow-wrap: anywhere; }
 .dt > * { margin: 0; }
 .dt > * + * { margin-top: 8px; }
-.dt-heading { font-weight: 650; color: var(--bbs-ink); }
+.dt-heading { font-weight: 600; color: var(--bbs-ink); }
 .dt-list { padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .dt-list li { display: flex; gap: 8px; min-width: 0; }
 .dt-depth-1 { padding-left: 18px; }
 .dt-depth-2 { padding-left: 36px; }
-.dt-marker { flex: 0 0 auto; min-width: 10px; color: var(--bbs-accent); font-weight: 650; }
+.dt-marker { flex: 0 0 auto; min-width: 10px; color: var(--bbs-ink-muted); }
 .dt-marker.is-number { min-width: 18px; font-variant-numeric: tabular-nums; }
 .dt-item { flex: 1 1 auto; min-width: 0; }
 blockquote { padding: 2px 0 2px 12px; border-left: 2px solid var(--bbs-line-strong); color: var(--bbs-ink-soft); }
-.dt-pre { padding: 8px 10px; border-radius: var(--bbs-radius-sm); background: var(--bbs-surface-2); font: 12px/1.6 var(--bbs-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-hr { height: 0; border: 0; border-top: 1px solid var(--bbs-line); }
+.dt-pre { padding: 10px 14px; border-radius: var(--bbs-radius-sm); background: var(--bbs-tint); font: 12.5px/1.7 var(--bbs-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+hr { height: 0; border: 0; border-top: .5px solid var(--bbs-line); }
 </style>

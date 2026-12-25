@@ -1,17 +1,18 @@
 <script setup lang="ts">
 /**
- * 提示词编辑弹窗：草稿 promptDraft，点「完成」才写回 apiSettings，取消则丢弃。
+ * 提示词编辑弹窗：草稿 promptDraft，点「保存」才写回 apiSettings，取消则丢弃。
  * 自定义不会跟着内置更新：内置改过时提醒，并能列出差异。由卡片调用 open(meta) 打开。
  * 创作规划的三项另有不能改的部分（输出格式、插件生成的规划内容），在文本框下方只读展示。
  */
 import Icon from '@/components/Icon.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import ModalShell from '@/components/ModalShell.vue';
 import { apiSettings } from '@/api/settings';
 import { computed, nextTick, ref } from 'vue';
 import { diffHunks, diffLines, diffStats, type DiffRow } from '../promptDiff';
 import { builtinLike, isCustom, promptSync, taskContextModeAfterSave, type PromptMeta, type PromptSync } from '../promptMeta';
 
-// 正在编辑的提示词;draft 是草稿,点「完成」才写回 apiSettings(取消则丢弃)。
+// 正在编辑的提示词;draft 是草稿,点「保存」才写回 apiSettings(取消则丢弃)。
 const editingPrompt = ref<PromptMeta | null>(null);
 const promptDraft = ref('');
 const promptArea = ref<HTMLTextAreaElement | null>(null);
@@ -32,8 +33,8 @@ const promptDiff = computed<{ title: string; rows: DiffRow[] } | null>(() => {
   const { added, removed } = diffStats(lines);
   return {
     title: fromBase
-      ? `内置版本自修改依据的版本以来：增加 ${added} 行，删除 ${removed} 行`
-      : `当前自定义与内置版本对比：内置多 ${added} 行，少 ${removed} 行（含自定义改动）`,
+      ? `内置版本的改动：增加 ${added} 行，删除 ${removed} 行`
+      : `与当前内置对比：内置多 ${added} 行，少 ${removed} 行（含自定义改动）`,
     rows: diffHunks(lines, 1),
   };
 });
@@ -106,25 +107,21 @@ defineExpose({ open });
   <ModalShell
     :open="!!editingPrompt"
     :title="editingPrompt ? '编辑' + editingPrompt.label : ''"
+    :tip="editingPrompt?.tip"
     wide
     close-label="关闭提示词编辑窗口"
     class="prism-settings-modal"
     @close="closePrompt"
   >
     <template v-if="editingPrompt">
-
-      <p class="bbs-modal-label">{{ editingPrompt.hint }}</p>
-      <p class="prism-editor-note">修改后点击「完成」保存；「恢复默认」后同样需点击「完成」生效，点击「取消」放弃修改。</p>
-      <p v-if="editingPrompt.key === 'jailbreak' && apiSettings.taskContextMode === 'disabled'" class="bbs-callout is-warning" role="status">
-        任务说明当前已禁用：点击「完成」只保存内容，不会启用。需要发送时，在「自定义提示词 → 任务说明模式」中切换。
-      </p>
+      <p v-if="editingPrompt.key === 'jailbreak' && apiSettings.taskContextMode === 'disabled'" class="bbs-callout is-warning" role="status">任务说明模式为「禁用」，保存的内容不会发送。</p>
 
       <!-- 自定义不会跟着内置更新:内置改过就提醒,并能列出差异 -->
       <div v-if="editorSync === 'outdated' || editorSync === 'unknown'" class="bbs-callout is-warning prism-prompt-sync" role="status">
         <p class="prism-prompt-sync-text">
           {{ editorSync === 'outdated'
-            ? '自定义后内置版本已更新，自定义内容不会自动同步。可查看内置版本的改动，按需修改下方文本。'
-            : '该自定义内容修改于旧版本，未记录当时依据的内置版本。可与当前内置版本对比，判断是否需要同步。' }}
+            ? '内置版本已更新，自定义内容不会自动同步。'
+            : '这份自定义内容修改于旧版本，没有记录依据的是哪一版内置。' }}
         </p>
         <div class="prism-prompt-sync-actions">
           <button class="bbs-btn bbs-btn-sm" type="button" :aria-expanded="promptDiffOpen" @click="promptDiffOpen = !promptDiffOpen">
@@ -134,19 +131,18 @@ defineExpose({ open });
         </div>
       </div>
       <div v-if="promptDiff" class="prism-diff" role="region" aria-label="提示词差异">
-        <p class="prism-diff-title">{{ promptDiff.title }}</p>
+        <p class="prism-diff-title">{{ promptDiff.title }}<InfoTip label="怎么看差异" text="「+」是当前内置有、对比版本没有的行，「−」相反。需要同步时，把改动写进下方文本并保存，再标为已同步。" /></p>
         <div class="prism-diff-body">
           <template v-for="(row, i) in promptDiff.rows" :key="i">
             <p v-if="row.type === 'skip'" class="prism-diff-skip">… 中间相同的 {{ row.count }} 行 …</p>
             <p v-else class="prism-diff-line" :class="`is-${row.type}`"><span class="prism-diff-mark" aria-hidden="true">{{ row.type === 'add' ? '+' : row.type === 'del' ? '−' : ' ' }}</span>{{ row.text || ' ' }}</p>
           </template>
         </div>
-        <p class="prism-diff-hint">「+」表示当前内置版本有、对比版本没有的行，「−」相反。同步时将所需改动写入下方文本，点击「完成」保存，再点击「已同步，不再提醒」。</p>
       </div>
 
-      <!-- 可用宏:点一下插入到光标处(没有宏的提示词不显示这一行) -->
+      <!-- 可用宏:插入到光标处(没有宏的提示词不显示这一行) -->
       <div v-if="editingPrompt.macros.length" class="bbs-macro-bar">
-        <span class="bbs-macro-tip">点击插入宏：</span>
+        <span class="bbs-macro-tip">插入宏</span>
         <button
           v-for="mac in editingPrompt.macros"
           :key="mac.token"
@@ -182,160 +178,34 @@ defineExpose({ open });
       </button>
       <span class="bbs-modal-foot-spacer"></span>
       <button class="bbs-btn" type="button" @click="closePrompt">取消</button>
-      <button class="bbs-btn bbs-btn-primary" type="button" @click="savePrompt">完成</button>
+      <button class="bbs-btn bbs-btn-primary" type="button" @click="savePrompt">保存</button>
     </template>
   </ModalShell>
 </template>
 
 <style scoped>
 /* —— 提示词过期提醒与差异 —— */
-.prism-prompt-sync {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.prism-prompt-sync-text {
-  margin: 0;
-}
-.prism-prompt-sync-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.prism-diff {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-.prism-diff-title,
-.prism-diff-hint {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--bbs-ink-muted);
-}
-.prism-diff-title {
-  font-weight: 600;
-  color: var(--bbs-ink-soft);
-}
-.prism-diff-body {
-  max-height: 300px;
-  overflow: auto;
-  padding: 6px 0;
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-bg);
-}
-.prism-diff-line,
-.prism-diff-skip {
-  margin: 0;
-  padding: 1px 10px 1px 26px;
-  font-size: 12px;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--bbs-ink-soft);
-}
-.prism-diff-mark {
-  display: inline-block;
-  width: 16px;
-  margin-left: -16px;
-  font-weight: 700;
-}
-.prism-diff-line.is-add {
-  color: var(--bbs-ink);
-  background: var(--bbs-accent-soft);
-}
-.prism-diff-line.is-add .prism-diff-mark {
-  color: var(--bbs-accent);
-}
-.prism-diff-line.is-del {
-  color: var(--bbs-ink-muted);
-  background: var(--bbs-danger-soft);
-  text-decoration: line-through;
-}
-.prism-diff-line.is-del .prism-diff-mark {
-  color: var(--bbs-danger);
-}
-.prism-diff-skip {
-  color: var(--bbs-ink-muted);
-  font-style: italic;
-}
+.prism-prompt-sync { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.prism-prompt-sync-text { margin: 0; }
+.prism-prompt-sync-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.prism-diff { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.prism-diff-title { margin: 0; font-size: 13px; line-height: 1.7; color: var(--bbs-ink-soft); }
+.prism-diff-body { max-height: 300px; padding: 8px 0; overflow: auto; border-radius: var(--bbs-radius); background: var(--bbs-tint); }
+.prism-diff-line, .prism-diff-skip { margin: 0; padding: 1px 14px 1px 30px; font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bbs-ink-soft); }
+.prism-diff-mark { display: inline-block; width: 16px; margin-left: -16px; font-weight: 700; }
+.prism-diff-line.is-add { background: var(--bbs-accent-soft); color: var(--bbs-ink); }
+.prism-diff-line.is-add .prism-diff-mark { color: var(--bbs-accent); }
+.prism-diff-line.is-del { background: var(--bbs-danger-soft); text-decoration: line-through; color: var(--bbs-ink-muted); }
+.prism-diff-line.is-del .prism-diff-mark { color: var(--bbs-danger); }
+.prism-diff-skip { color: var(--bbs-ink-muted); }
 
-/* —— 提示词弹窗:更宽(.bbs-modal-wide 见 settings.css 弹窗一节) + 大文本框 —— */
-/* 宏标签条:可横向裹行,每个宏点击插入 */
-.bbs-macro-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.bbs-macro-tip {
-  font-size: 12px;
-  color: var(--bbs-ink-muted);
-  margin-right: 2px;
-}
-.bbs-macro {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  min-height: 32px;
-  padding: 3px 10px;
-  border: 1px solid var(--bbs-line-strong);
-  border-radius: var(--bbs-radius-pill);
-  background: var(--bbs-surface-2);
-  color: var(--bbs-ink-soft);
-  font-family: var(--bbs-font-mono);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-  transition: color var(--bbs-dur) var(--bbs-ease), border-color var(--bbs-dur) var(--bbs-ease),
-    background var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-macro:hover {
-  color: var(--bbs-accent);
-  border-color: var(--bbs-accent);
-  background: var(--bbs-accent-soft);
-}
-.bbs-prompt-area {
-  width: 100%;
-  resize: vertical;
-  min-height: 240px;
-  line-height: 1.6;
-  font-family: var(--bbs-font-mono);
-  font-size: 12.5px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  tab-size: 2;
-}
-@media (max-width: 640px), (pointer: coarse) {
-  .bbs-macro { min-height: 40px; }
-}
-.prism-editor-note { margin: 0; padding: 10px 12px; color: var(--bbs-ink-soft); background: var(--bbs-accent-soft); border-radius: 10px; font-size: 12px; line-height: 1.7; }
+/* —— 可用宏：点一下插到光标处 —— */
+.bbs-macro-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bbs-macro-tip { margin-right: 4px; font-size: 13px; color: var(--bbs-ink-muted); }
+.bbs-macro { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--bbs-control-h-sm); padding: 3px 14px; border: 0; border-radius: var(--bbs-radius-pill); background: var(--bbs-tint); font: 12.5px/1.6 var(--bbs-font-mono); overflow-wrap: anywhere; color: var(--bbs-ink-soft); cursor: pointer; }
+.bbs-macro:hover { background: var(--bbs-accent-soft); color: var(--bbs-accent); }
+.bbs-prompt-area { width: 100%; min-height: 240px; resize: vertical; font: 12.5px/1.65 var(--bbs-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
 /* 不能改的部分:折叠的只读文本,样式与差异区一致 */
-.prism-prompt-fixed > summary {
-  min-height: 36px;
-  padding: 6px 0;
-  font-size: 12.5px;
-  color: var(--bbs-ink-soft);
-}
-.prism-prompt-fixed-text {
-  max-height: 260px;
-  margin: 0;
-  padding: 10px 12px;
-  overflow: auto;
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius-sm);
-  background: var(--bbs-bg);
-  color: var(--bbs-ink-soft);
-  font-family: var(--bbs-font-mono);
-  font-size: 12px;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-@media (max-width: 420px) {
-  .bbs-prompt-area { min-height: 220px; font-size: 13px; }
-}
+.prism-prompt-fixed-text { max-height: 260px; margin: 0; padding: 14px 16px; overflow: auto; border-radius: var(--bbs-radius); background: var(--bbs-tint); font: 12.5px/1.7 var(--bbs-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bbs-ink-soft); }
+@media (max-width: 420px) { .bbs-prompt-area { min-height: 220px; font-size: 13px; } }
 </style>

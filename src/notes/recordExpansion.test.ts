@@ -41,6 +41,8 @@ const dependencies: Record<string, unknown> = {
   '@/components/ConfirmDialog.vue': { default: { render: () => null } },
   '@/st/toast': { toast: () => {} },
   '@/components/Icon.vue': { default: { render: () => null } },
+  '@/components/InfoTip.vue': { default: { render: () => null } },
+  '@/components/EmptyState.vue': { default: { render: () => null } },
   '@/components/PageHeader.vue': { default: { render: () => null } },
   // API 表单里的自定义请求头、请求体：本测试不涉及，输入区用空组件占位，保存前的检查用真实函数。
   '@/components/CustomRequestFields.vue': { default: { render: () => null } },
@@ -238,7 +240,7 @@ describe('已确认的安排', () => {
       expect(texts).toContain('依据的正文已改动');
       expect(texts).toContain('注入中 · 1 条');
       expect(texts).toContain('有 2 条安排超出注入上限');
-      expect(texts).toContain('有 1 条安排依据的札记所在楼已被改写、重抽或删除，仍在注入正文');
+      expect(texts).toContain('有 1 条安排依据的正文已被改写、重抽或删除，仍在注入正文');
       const button = (label: string) => all().find(target => target.type === 'button' && (target.text.includes(label) || target.children.some(child => child.text.includes(label))))!;
       expect(button('待兑现').props.disabled).toBe(false);
       expect(button('取消这条安排').props.disabled).toBe(false);
@@ -262,7 +264,7 @@ describe('已确认的安排', () => {
       root = node('root'); app = renderer.createApp(NotesPage); app.mount(root); await nextTick();
       const texts = all().map(target => target.text).join('\n');
       expect(texts).toContain('未注入');
-      expect(texts).toContain('有 1 条安排依据的札记所在楼已被改写、重抽或删除，仍是待兑现或进行中');
+      expect(texts).toContain('有 1 条安排依据的正文已被改写、重抽或删除，仍是待兑现或进行中');
       expect(texts).toContain('打开「注入已确认安排」后会注入正文');
       expect(texts).not.toContain('仍在注入正文');
     } finally {

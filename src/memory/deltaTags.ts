@@ -27,8 +27,6 @@ export interface DeltaTag {
 
 export interface DeltaTagGroup {
   title: string;
-  /** 复用导航同款描边图标,给每个类目一个可辨识的视觉锚点 */
-  icon: string;
   tags: DeltaTag[];
 }
 
@@ -263,15 +261,15 @@ function focusTags(d: Delta): DeltaTag[] {
 /** 按类目分组(顺序即显示顺序);没有变动的组 tags 为空,由调用方决定是否隐藏。 */
 export function deltaTagGroups(d: Delta, floor: number): DeltaTagGroup[] {
   return [
-    { title: '主角', icon: 'characters', tags: protagonistTags(d) },
-    { title: '局势', icon: 'plans', tags: focusTags(d) },
-    { title: '物品', icon: 'items', tags: itemTags(d) },
-    { title: '角色', icon: 'npcs', tags: npcTags(d) },
-    { title: '生活档案', icon: 'characters', tags: lifeTags(d, floor) },
-    { title: '场景', icon: 'scenes', tags: sceneTags(d) },
-    { title: '悬念簿', icon: 'plans', tags: planTags(d, floor) },
-    { title: '信息差', icon: 'eye-off', tags: secretTags(d, floor) },
-    { title: '了解清单', icon: 'eye', tags: knowledgeTags(d, floor) },
-    { title: '变量', icon: 'vars', tags: varTags(d) },
+    { title: '主角', tags: protagonistTags(d) },
+    { title: '局势', tags: focusTags(d) },
+    { title: '物品', tags: itemTags(d) },
+    { title: '角色', tags: npcTags(d) },
+    { title: '生活档案', tags: lifeTags(d, floor) },
+    { title: '场景', tags: sceneTags(d) },
+    { title: '悬念簿', tags: planTags(d, floor) },
+    { title: '信息差', tags: secretTags(d, floor) },
+    { title: '了解清单', tags: knowledgeTags(d, floor) },
+    { title: '变量', tags: varTags(d) },
   ];
 }

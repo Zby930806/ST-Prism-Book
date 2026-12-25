@@ -20,7 +20,7 @@ import { getContext } from '@/st/context';
 import { toast } from '@/st/toast';
 import { PLUGIN_VERSION, versionedAssetUrl } from '@/version';
 
-export const INTERNAL_UPDATE_NOTICE = '有新版本时，设置页显示「更新」，打开宝书会弹出更新窗口，更新完成后自动刷新酒馆；也可以在酒馆的「管理扩展」里更新。只从本扩展的安装来源（GitHub 或国内的码云镜像）更新，不会装上原版柏宝书的更新。';
+export const INTERNAL_UPDATE_NOTICE = '有新版本时，打开宝书会弹出更新窗口，更新完成后自动刷新酒馆；也可以在酒馆的「管理扩展」里更新。GitHub 和码云（国内镜像）内容相同，连不上 GitHub 时改用码云。只从这两处更新，不会装上原版柏宝书的更新。';
 
 /** 更新线路:本扩展的 GitHub 仓库和码云镜像,内容相同,每次发布同时推送。 */
 export type UpdateLine = 'github' | 'gitee';

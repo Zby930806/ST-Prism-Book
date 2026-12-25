@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 渠道编辑弹窗：v-model 全改在草稿副本上，点「完成」才写回 apiSettings（避免每敲一字就触发存盘）。
+ * 渠道编辑弹窗：v-model 全改在草稿副本上，点「保存」才写回 apiSettings（避免每敲一字就触发存盘）。
  * 弹窗开关以草稿为准：草稿存在 = 弹窗打开。由卡片调用 openNew / openExisting 打开。
  */
 import BbsSelect from '@/components/BbsSelect.vue';
@@ -8,12 +8,13 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import CustomRequestFields from '@/components/CustomRequestFields.vue';
 import Icon from '@/components/Icon.vue';
 import IconButton from '@/components/IconButton.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import ModalShell from '@/components/ModalShell.vue';
 import { fetchModels, testChannel } from '@/api/client';
 import { customRequestIssue } from '@/api/customRequest';
 import { describeFailure } from '@/api/errors';
 import {
-  API_KEY_STORAGE_NOTE, apiSettings, newChannel, normalizeChannelMaxTokens, normalizeChannelTemperature, normalizeChannelTimeoutSec, type ApiChannel,
+  apiSettings, newChannel, normalizeChannelMaxTokens, normalizeChannelTemperature, normalizeChannelTimeoutSec, type ApiChannel,
 } from '@/api/settings';
 import { computed, ref, watch } from 'vue';
 import ModelCombo from '../ModelCombo.vue';
@@ -34,7 +35,7 @@ const REASONING_EFFORT_OPTIONS = [
   { value: 'max', label: 'max' },
 ];
 
-// editingId:正在编辑的「已有渠道」id;新建时为 null。仅用于「完成」时定位写回目标。
+// editingId:正在编辑的「已有渠道」id;新建时为 null。仅用于「保存」时定位写回目标。
 const editingId = ref<string | null>(null);
 // 编辑用「草稿副本」:弹窗开关也以它为准。
 const editingChannel = ref<ApiChannel | null>(null);
@@ -44,7 +45,7 @@ function cloneChannel(ch: ApiChannel): ApiChannel {
 }
 // 密钥默认隐藏;每次打开/关闭弹窗都复位,避免密钥意外保持明文
 const showKey = ref(false);
-// 点「完成」时自定义请求头、请求体填写有误:不关窗、不保存,在窗口里说明;改了这两项或重新打开窗口后清掉
+// 点「保存」时自定义请求头、请求体填写有误:不关窗、不保存,在窗口里说明;改了这两项或重新打开窗口后清掉
 const saveIssue = ref('');
 watch(() => [editingChannel.value?.customHeaders, editingChannel.value?.customBody], () => { saveIssue.value = ''; });
 
@@ -82,7 +83,7 @@ function closeChannel() {
   editingId.value = null;
   editingChannel.value = null;
 }
-/** 完成:把草稿写回 apiSettings —— 新建则 push,编辑则按 id 覆盖。此时才触发存盘。 */
+/** 保存:把草稿写回 apiSettings —— 新建则 push,编辑则按 id 覆盖。此时才触发存盘。 */
 function confirmChannel() {
   const draft = editingChannel.value;
   if (draft) {
@@ -199,7 +200,6 @@ defineExpose({ openNew, openExisting });
           <IconButton :icon="showKey ? 'eye-off' : 'eye'" label="显示密钥" :pressed="showKey" @click="showKey = !showKey" />
         </div>
       </label>
-      <p class="bbs-field-hint">{{ API_KEY_STORAGE_NOTE }}</p>
       <label class="bbs-modal-field">
         <span class="bbs-modal-label">模型</span>
         <div class="bbs-model-row">
@@ -216,20 +216,20 @@ defineExpose({ openNew, openExisting });
       <div class="bbs-channel-row">
         <label class="bbs-mini-field">
           <span>温度</span>
-          <input v-model.number="editingChannel.temperature" class="bbs-input" type="number" step="0.1" min="0" max="2" />
+          <input v-model.number="editingChannel.temperature" class="bbs-input" type="number" step="0.1" min="0" max="2" placeholder="1.0" />
         </label>
         <label class="bbs-mini-field">
-          <span>最大输出（tokens）</span>
-          <input v-model.number="editingChannel.maxTokens" class="bbs-input" type="number" step="256" min="256" />
+          <span>最大输出（tokens）<InfoTip label="最大输出" text="包含思考过程，摘要经常被截断时调大。不能超过模型自身的单次输出上限（部分模型为 8192 或更低），超过时服务商会报错。" /></span>
+          <input v-model.number="editingChannel.maxTokens" class="bbs-input" type="number" step="256" min="256" placeholder="65535" aria-label="最大输出（tokens）" />
         </label>
         <label class="bbs-mini-field">
-          <span>超时（秒）</span>
-          <input v-model.number="editingChannel.timeoutSec" class="bbs-input" type="number" step="10" min="1" />
+          <span>超时（秒）<InfoTip label="超时" text="未开启流式传输时按整次请求计时；开启后按多久没有收到新内容计时，整次最长为超时的 3 倍，至少 600 秒。思考型模型或批量补摘可调到 300–600 秒。" /></span>
+          <input v-model.number="editingChannel.timeoutSec" class="bbs-input" type="number" step="10" min="1" placeholder="180" aria-label="超时（秒）" />
         </label>
         <!-- 思考强度:自绘下拉(跟随主题;原生 select 的弹出层由系统渲染,主题管不到)。
              auto 是显式选项,值为空串 = 不发送该参数 -->
         <div class="bbs-mini-field">
-          <span>思考强度</span>
+          <span>思考强度<InfoTip label="思考强度" text="auto 不发送这个参数，不确定时选它；DeepSeek 系列推荐 max。" /></span>
           <BbsSelect
             v-model="editingChannel.reasoningEffort"
             :options="REASONING_EFFORT_OPTIONS"
@@ -237,26 +237,23 @@ defineExpose({ openNew, openExisting });
           />
         </div>
       </div>
-      <span class="bbs-field-hint">不确定思考强度时选 auto，DeepSeek 系列推荐 max。最大输出包含思考过程，摘要经常被截断时调大；但不能超过模型自身的单次输出上限（部分模型为 8192 或更低），超过时服务商会报错。温度、最大输出或超时留空时，点「完成」后恢复默认值（1.0、65535、180 秒）。</span>
-      <span class="bbs-field-hint">超时：未开启流式传输时按整次请求计时；开启后按多久没有收到新内容计时，持续输出的长回复不会被中断（整次最长为超时的 3 倍，至少 600 秒）。思考型模型或批量补摘可调到 300–600 秒。</span>
       <label class="bbs-switch-row">
-        <span class="bbs-modal-label">流式传输</span>
-        <input v-model="editingChannel.stream" type="checkbox" role="switch" class="bbs-checkbox bbs-switch" />
+        <span class="bbs-modal-label">流式传输<InfoTip label="流式传输" text="接口支持时可以启用：持续输出的长回复不会因超时中断，出错时也能看到服务商返回的原始信息。" /></span>
+        <input v-model="editingChannel.stream" type="checkbox" role="switch" class="bbs-checkbox bbs-switch" aria-label="流式传输" />
       </label>
       <label class="bbs-switch-row">
-        <span class="bbs-modal-label">发送预填充</span>
-        <input v-model="editingChannel.prefill" type="checkbox" role="switch" class="bbs-checkbox bbs-switch" />
+        <span class="bbs-modal-label">发送预填充<InfoTip label="发送预填充" text="接口支持时（如 Claude）可以启用，摘要格式更稳定。报错提到 prefill 时关闭。" /></span>
+        <input v-model="editingChannel.prefill" type="checkbox" role="switch" class="bbs-checkbox bbs-switch" aria-label="发送预填充" />
       </label>
-      <span class="bbs-field-hint">两项默认关闭。流式传输：接口支持时可启用，出错时便于查看服务商返回的原始信息。发送预填充：接口支持时（如 Claude）可启用，摘要格式更稳定；报错提及 prefill 时关闭。</span>
       <label class="bbs-modal-field">
-        <span class="bbs-modal-label">排除参数</span>
+        <span class="bbs-modal-label">排除参数<InfoTip label="排除参数" text="接口不接受某些参数时填写，发送请求前会从中删除这些参数。" /></span>
         <input
           v-model="excludeParamsText"
           class="bbs-input"
           type="text"
           placeholder="用逗号分隔，如 temperature, max_tokens"
+          aria-label="排除参数"
         />
-        <span class="bbs-field-hint">发送请求前从中删除这些参数，用于不接受某些参数的接口。留空则不删除。</span>
       </label>
       <CustomRequestFields v-model:headers="editingChannel.customHeaders" v-model:body="editingChannel.customBody" />
       <p v-if="saveIssue" class="bbs-callout is-danger bbs-channel-test" role="alert">{{ saveIssue }}</p>
@@ -277,13 +274,13 @@ defineExpose({ openNew, openExisting });
         top-layer
         @confirm="confirmRemoveChannel"
       >
-        确定删除渠道「{{ editingChannel.name || '未命名渠道' }}」？删除后无法恢复，使用该渠道的任务将改为「跟随主 API」。
+        删除「{{ editingChannel.name || '未命名渠道' }}」？使用它的任务改为「跟随主 API」。
       </ConfirmDialog>
     </template>
 
     <template #footer>
       <template v-if="editingChannel">
-        <!-- 删除靠左、与右侧主操作拉开,破坏性动作不与「完成」相邻,降低误触。新建的渠道还没保存,不显示删除。
+        <!-- 删除靠左、与右侧主操作拉开,破坏性动作不与「保存」相邻,降低误触。新建的渠道还没保存,不显示删除。
              测试:PC 显「测试渠道」,移动端只显「测试」(短版,省版面) -->
         <button v-if="editingId" class="bbs-btn bbs-btn-danger" type="button" @click="askRemoveChannel">
           <Icon name="trash" /> 删除
@@ -292,7 +289,7 @@ defineExpose({ openNew, openExisting });
         <button class="bbs-btn" type="button" title="测试渠道" @click="doTest(editingChannel)">
           <Icon name="plug" /> <span class="bbs-btn-label-full">测试渠道</span><span class="bbs-btn-label-short">测试</span>
         </button>
-        <button class="bbs-btn bbs-btn-primary" type="button" @click="confirmChannel">完成</button>
+        <button class="bbs-btn bbs-btn-primary" type="button" @click="confirmChannel">保存</button>
       </template>
     </template>
   </ModalShell>
@@ -300,36 +297,13 @@ defineExpose({ openNew, openExisting });
 
 <style scoped>
 /* 测试按钮文字:默认(PC)显完整版,短版藏起;窄屏在媒体查询里互换 */
-.bbs-btn-label-short {
-  display: none;
-}
-/* 渠道参数四项(只在渠道弹窗里):空间够就一行排开,不够自动换行。 */
-.bbs-channel-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
-  gap: 10px;
-}
-.bbs-mini-field {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--bbs-ink-muted);
-}
-.bbs-channel-test {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
-}
+.bbs-btn-label-short { display: none; }
+/* 渠道参数四项：两行两列；标签换行时输入框仍按底边对齐 */
+.bbs-channel-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 14px 12px; }
+.bbs-mini-field { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 13px; color: var(--bbs-ink-soft); }
+.bbs-channel-test { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
-  /* 渠道弹窗底部:测试按钮窄屏只显短版「测试」,PC 显完整「测试渠道」 */
-  .bbs-btn-label-full {
-    display: none;
-  }
-  .bbs-btn-label-short {
-    display: inline;
-  }
+  .bbs-btn-label-full { display: none; }
+  .bbs-btn-label-short { display: inline; }
 }
 </style>

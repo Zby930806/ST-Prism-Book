@@ -1,82 +1,77 @@
 <script setup lang="ts">
-/** 单张卡片：父页统一展开并分页，不挂载隐藏后代，不创建递归组件。 */
+/** 浏览列表里的一条：父页统一展开并分页，不挂载隐藏后代，不创建递归组件。条目本身见 SummaryCard。 */
 import Icon from '@/components/Icon.vue';
-import IconButton from '@/components/IconButton.vue';
 import { computed, inject } from 'vue';
-import type { ViewNode } from '@/memory/inject';
 import { SUMMARY_CTX, type SummaryCtx } from './ctx';
+import { whenLabel } from './labels';
+import SummaryCard from './SummaryCard.vue';
+import type { TreeRow } from './view';
 
-const props = defineProps<{ node: ViewNode; depth: number; parentId?: string }>();
+const props = defineProps<{ item: TreeRow; prev?: TreeRow; next?: TreeRow }>();
 
 const ctx = inject(SUMMARY_CTX) as SummaryCtx;
 
-const row = computed(() => ctx.toRow(props.node, ctx.byId.value));
-const childCount = computed(() => ctx.childCount(props.node));
-const expandable = computed(() => childCount.value > 0);
-const isExpanded = computed(() => ctx.expanded.value.has(props.node.id));
-const isChild = computed(() => props.depth > 0);
+const node = computed(() => props.item.node);
+const row = computed(() => ctx.toRow(node.value, ctx.byId.value));
+const childCount = computed(() => ctx.childCount(node.value));
+const isExpanded = computed(() => childCount.value > 0 && ctx.expanded.value.has(node.value.id));
+
+const parentId = computed(() => props.item.parentId);
+/** 一组合并前的内容，开头写明是哪来的，末尾再放一个「收起」，不用滚回去找 */
+const opens = computed(() => !!parentId.value && (!props.prev || props.prev.node.id === parentId.value));
+const closes = computed(() => !!parentId.value && !isExpanded.value && (!props.next || props.next.depth < props.item.depth));
+function collapse(id: string) {
+  ctx.toggleExpand(id);
+  ctx.revealNode(id);
+}
+
+const sameDay = computed(() => {
+  const before = props.prev;
+  if (!before || node.value.kind !== 'leaf' || before.node.kind !== 'leaf' || before.parentId !== parentId.value) return false;
+  const day = whenLabel(row.value).day;
+  return !!day && whenLabel(ctx.toRow(before.node, ctx.byId.value)).day === day;
+});
 </script>
 
 <template>
-  <div class="bbs-node" :class="{ 'is-nested': depth > 1 }">
-    <article
-      class="bbs-summary-card"
-      :class="{ 'is-deep': row.level > 0, 'is-child': isChild, 'is-expanded': isExpanded && expandable }"
+  <SummaryCard :row="row" :child="item.depth > 0" :same-day="sameDay" :class="{ 'is-nested': item.depth > 1 }">
+    <template v-if="opens && parentId" #context>
+      <p class="bbs-summary-context">
+        <span>合并前的内容<template v-if="item.depth > 1"> · 第 {{ item.depth }} 层</template></span>
+        <button class="bbs-text-btn" type="button" aria-label="回到上层总结" @click="ctx.revealNode(parentId)">回到上层</button>
+        <button class="bbs-text-btn" type="button" @click="collapse(parentId)">收起</button>
+      </p>
+    </template>
+    <button
+      v-if="childCount"
+      class="bbs-text-btn bbs-expand"
+      type="button"
+      :aria-expanded="isExpanded"
+      @click="ctx.toggleExpand(node.id)"
     >
-      <div class="bbs-summary-main">
-        <p v-if="isChild" class="bbs-node-context"><span>合并前的内容 · 第 {{ depth }} 层</span>
-          <button v-if="parentId" class="bbs-source-link" type="button" aria-label="回到上层总结" @click="ctx.revealNode(parentId)">↖ 回到上层</button>
-          <button v-if="parentId" class="bbs-source-collapse" type="button" aria-label="收起" title="收起" @click="ctx.toggleExpand(parentId); ctx.revealNode(parentId)"><Icon name="chevron" /></button>
-        </p>
-        <header class="bbs-summary-meta">
-          <template v-if="row.kind === 'comp'">
-            <span class="bbs-summary-badge">{{ ctx.levelLabel(row.level, row.imported) }}</span>
-            <span class="bbs-summary-loc">{{ ctx.floorLabel(row) }}</span>
-            <span v-if="ctx.rowRelative(row)" class="bbs-summary-rel">({{ ctx.rowRelative(row) }})</span>
-            <span v-if="ctx.rowTime(row)" class="bbs-summary-time">{{ ctx.rowTime(row) }}</span>
-          </template>
-          <template v-else>
-            <span v-if="ctx.rowRelative(row)" class="bbs-summary-rel">{{ ctx.rowRelative(row) }}</span>
-            <span class="bbs-summary-loc">{{ ctx.floorLabel(row) }}</span>
-            <span v-if="ctx.rowTime(row)" class="bbs-summary-dateline">{{ ctx.rowTime(row) }}</span>
-            <span v-if="row.lite" class="bbs-summary-lite" title="批量补摘时与相邻楼层合并生成，只有摘要和时间，未记录状态">简要</span>
-          </template>
-          <!-- 操作键:编辑对任何层级开放(结构安全:不改 id、不断链;叶子改完向量索引自动重 embed,
-               总结不进向量库、只影响上下文注入);删除仅根行——删深层叶子会级联删整条祖先总结链 -->
-          <span class="bbs-summary-acts">
-            <IconButton icon="edit" :label="row.imported ? '编辑导入的旧总结' : row.kind === 'comp' ? '编辑总结' : '编辑摘要'" @click="ctx.openEdit(row)" />
-            <IconButton v-if="!isChild" icon="trash" tone="danger" :label="row.imported ? '删除导入的旧总结' : row.kind === 'comp' ? '删除总结（下层会重新显示）' : '删除摘要'" @click="ctx.onDelete(row)" />
-          </span>
-        </header>
-        <p class="bbs-summary-text">{{ row.text }}</p>
-        <!-- 展开开关:卡片底部整条,标注「展开/收起下层 N 条」;展开态翻转文案 + 卡片描边点亮 -->
-        <button
-          v-if="expandable"
-          class="bbs-expand-bar"
-          type="button"
-          :aria-expanded="isExpanded"
-          :aria-label="isExpanded ? '收起合并的内容' : `展开合并的 ${childCount} 条`"
-          :title="isExpanded ? '收起合并的内容' : `展开合并的 ${childCount} 条`"
-          @click="ctx.toggleExpand(node.id)"
-        >
-          <Icon name="chevron" class="bbs-expand-caret" :class="{ 'is-collapsed': !isExpanded }" />
-          {{ isExpanded ? `收起合并的 ${childCount} 条` : `展开合并的 ${childCount} 条` }}
-        </button>
-      </div>
-    </article>
-
-
-  </div>
+      <Icon name="chevron" class="bbs-expand-caret" :class="{ 'is-open': isExpanded }" />{{ isExpanded ? '收起' : '展开' }}合并的 {{ childCount }} 条
+    </button>
+    <button v-if="closes && parentId" class="bbs-text-btn bbs-expand" type="button" @click="collapse(parentId)">
+      <Icon name="chevron" class="bbs-expand-caret is-up" />收起这一组
+    </button>
+  </SummaryCard>
 </template>
 
 <style scoped>
-.bbs-node { display:block; min-width:0; }
-.bbs-node-context { display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin:0 0 4px; color:var(--bbs-ink-muted); font-size:12px; line-height:1.6; }
-.bbs-node-context > span { flex:1; }
-.bbs-source-link,.bbs-source-collapse { display:inline-flex; align-items:center; justify-content:center; min-height:36px; border:0; background:transparent; color:var(--bbs-ink-soft); cursor:pointer; font:400 12px/1.5 var(--bbs-font-sans); padding:4px 8px; border-radius:6px; }
-.bbs-source-collapse { min-width:36px; }
-.bbs-source-collapse .bbs-icon { transform:rotate(180deg); }
-.bbs-source-link:hover,.bbs-source-collapse:hover { color:var(--bbs-accent); background:var(--bbs-accent-soft); }
-.bbs-source-link:focus-visible,.bbs-source-collapse:focus-visible { outline:2px solid var(--bbs-accent); }
-.bbs-expand-bar { flex-wrap:wrap; }
+.bbs-summary-context { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; margin: 0 0 10px; font-size: 13px; line-height: 1.6; color: var(--bbs-ink-muted); }
+/* 只有字的按钮：高度够点按，不占横向空间 */
+.bbs-text-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0; border: 0; background: transparent; color: var(--bbs-accent); font-size: 14px; cursor: pointer; }
+.bbs-summary-context .bbs-text-btn { font-size: 13px; }
+.bbs-text-btn:hover { text-decoration: underline; text-underline-offset: 4px; }
+.bbs-expand { margin-top: 12px; }
+.bbs-expand + .bbs-expand { margin-left: 20px; }
+.bbs-expand-caret { transform: rotate(-90deg); transition: transform var(--bbs-dur) var(--bbs-ease); }
+.bbs-expand-caret.is-open { transform: none; }
+.bbs-expand-caret.is-up { transform: rotate(180deg); }
+/* 合并前的内容：左缘一条细线连成一串，说明它们收在上面那条总结里 */
+.is-child::after { content: ''; position: absolute; top: 0; bottom: 0; left: -27px; border-left: 1px solid var(--bbs-line-strong); }
+.is-child.is-deep::after { bottom: auto; height: 36px; }
+.is-nested::after { left: -21px; }
+@media (max-width: 900px) { .is-child::after { left: -17px; } .is-nested::after { left: -13px; } }
+@media (max-width: 640px) { .bbs-text-btn { min-height: 40px; } .is-child::after { left: -13px; } .is-nested::after { left: -9px; } }
 </style>

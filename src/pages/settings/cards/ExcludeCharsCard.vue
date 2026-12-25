@@ -5,6 +5,7 @@
  */
 import Collapsible from '@/components/Collapsible.vue';
 import Icon from '@/components/Icon.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import { apiSettings } from '@/api/settings';
 import { getContext } from '@/st/context';
 import { computed, ref } from 'vue';
@@ -34,13 +35,11 @@ function toggleExcluded(name: string) {
 
 <template>
   <Collapsible class="prism-settings-card" title="排除角色" :open="false">
-    <p class="bbs-field-hint">名单中的角色（含同名角色卡）在聊天中不使用棱镜宝书：不摘要、不注入、不拦截，也不再隐藏新的楼层。群聊不受排除名单影响。适用于工具类、不需要记忆的角色。</p>
-    <p class="bbs-field-hint">加入名单前已由棱镜宝书隐藏的旧楼层仍保持隐藏，正文模型看不到它们的原文和摘要；打开这个角色的聊天后，可在设置页顶部恢复显示。</p>
     <div class="bbs-channel-bar">
       <span class="bbs-field-label">
-        已排除 {{ apiSettings.excludedChars.length }} 个
+        已排除 {{ apiSettings.excludedChars.length }} 个<InfoTip label="排除角色" text="名单中的角色（含同名角色卡）不使用棱镜宝书：不摘要、不注入、不拦截，也不再隐藏新的楼层。适合工具类角色；群聊不受影响。&#10;之前隐藏的旧楼层仍保持隐藏，打开这个角色的聊天后，可在设置页顶部恢复显示。" />
       </span>
-      <button class="bbs-btn bbs-btn-primary bbs-btn-sm" type="button" @click="pickerOpen = true">
+      <button class="bbs-btn bbs-btn-sm" type="button" @click="pickerOpen = true">
         <Icon name="edit" /> 编辑名单
       </button>
     </div>
@@ -52,7 +51,6 @@ function toggleExcluded(name: string) {
         </button>
       </li>
     </ul>
-    <p v-else class="bbs-field-hint">名单为空，所有角色均使用棱镜宝书。</p>
 
     <NamePickerDialog
       :open="pickerOpen"

@@ -3,6 +3,7 @@
 import Collapsible from '@/components/Collapsible.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import Icon from '@/components/Icon.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import { onTauriTavern, TT_EXPORT_HINT } from '@/api/tauriTavern';
 import { getContext } from '@/st/context';
 import { toast } from '@/st/toast';
@@ -110,28 +111,17 @@ function confirmImport() {
 
 <template>
   <Collapsible class="prism-settings-card" title="设置备份" :open="false">
-    <p class="prism-card-intro">两种备份都移除密钥字段、自定义请求头和地址中的登录信息，都保留设置、提示词、变量模板、排除名单和服务器路径。发给别人前请检查其中的私人内容。</p>
-
     <div class="bbs-backup-row">
-      <div class="bbs-backup-text">
-        <span class="bbs-field-label">分享设置</span>
-        <p class="bbs-backup-desc">省略全部自定义请求体、地址查询参数和片段。导入时，目标服务器未变才沿用本机原有的密钥、请求头和省略的请求体。</p>
-      </div>
-      <button class="bbs-btn bbs-btn-primary" type="button" @click="exportSettings('share')"><Icon name="download" />导出分享版</button>
+      <span class="bbs-field-label">分享设置<InfoTip label="分享设置" text="发给别人用。去掉密钥、自定义请求头和请求体、地址里的登录信息和参数；保留设置、提示词、变量模板、排除名单和服务器路径。" /></span>
+      <button class="bbs-btn" type="button" @click="exportSettings('share')"><Icon name="download" />导出分享版</button>
     </div>
     <div class="bbs-backup-row">
-      <div class="bbs-backup-text">
-        <span class="bbs-field-label">自用迁移</span>
-        <p class="bbs-backup-desc">保留能解析的请求体和普通地址参数，去掉常见认证字段和地址片段。自定义内容仍可能含有私密信息，请勿直接转发。</p>
-      </div>
+      <span class="bbs-field-label">自用迁移<InfoTip label="自用迁移" text="换设备时自己用。去掉密钥、自定义请求头和登录信息，保留自定义请求体和普通地址参数，其中可能有私密信息，请不要转发。" /></span>
       <button class="bbs-btn" type="button" @click="exportSettings('personal')"><Icon name="download" />导出自用版</button>
     </div>
     <div class="bbs-backup-row">
-      <div class="bbs-backup-text">
-        <span class="bbs-field-label">导入设置</span>
-        <p class="bbs-backup-desc">选择导出的文件后，先列出会修改的内容，确认后才导入。API 渠道和排除名单只增加、不删除，这两项与柏宝绘等同源插件共用。</p>
-      </div>
-      <button class="bbs-btn" type="button" :disabled="importing" @click="pickFile"><Icon name="upload" />导入设置…</button>
+      <span class="bbs-field-label">导入设置<InfoTip label="导入设置" text="先列出会修改的内容，确认后才导入。API 渠道和排除名单只增加、不删除（这两项与柏宝绘等同源插件共用）；服务器没有变的，沿用本机原有的密钥。" /></span>
+      <button class="bbs-btn" type="button" :disabled="importing" @click="pickFile"><Icon name="upload" />选择文件…</button>
       <input ref="fileInput" type="file" accept="application/json,.json" hidden @change="onFile" />
     </div>
     <p v-if="notice" class="bbs-callout prism-inline-notice" :class="TONE_CLASS[notice.tone]" :role="notice.tone === 'error' ? 'alert' : 'status'">{{ notice.text }}</p>
@@ -152,51 +142,13 @@ function confirmImport() {
 </template>
 
 <style scoped>
-.bbs-backup-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--bbs-line);
-}
-.bbs-backup-row:last-of-type {
-  border-bottom: 0;
-}
-.bbs-backup-text {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.bbs-backup-desc {
-  margin: 4px 0 0;
-  color: var(--bbs-ink-muted);
-  font-size: 12px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.bbs-backup-row .bbs-btn {
-  flex: 0 0 auto;
-}
+.bbs-backup-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; }
+.bbs-backup-row:first-child { padding-top: 4px; }
+.bbs-backup-row + .bbs-backup-row { border-top: .5px solid var(--bbs-line); }
+.bbs-backup-row:last-of-type { padding-bottom: 0; }
+.bbs-backup-row .bbs-btn { flex: 0 0 auto; }
 /* 确认框正文是一段 <p>，逐行用块级 span 排开 */
-.bbs-backup-plan-source {
-  display: block;
-  color: var(--bbs-ink-muted);
-  font-size: 12px;
-}
-.bbs-backup-plan-line {
-  display: block;
-  margin-top: 6px;
-  overflow-wrap: anywhere;
-}
-@media (max-width: 640px) {
-  .bbs-backup-row {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .bbs-backup-row .bbs-btn {
-    justify-content: center;
-    width: 100%;
-  }
-}
+.bbs-backup-plan-source { display: block; font-size: 13px; color: var(--bbs-ink-muted); }
+.bbs-backup-plan-line { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .bbs-backup-row { flex-direction: column; align-items: stretch; gap: 10px; } }
 </style>

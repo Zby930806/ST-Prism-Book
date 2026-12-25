@@ -54,12 +54,9 @@ function apply() {
 </script>
 
 <template>
-  <ModalShell :open="open" wide title="审核角色重新建档的结果" @close="emit('close')">
+  <ModalShell :open="open" wide title="审核角色重新建档的结果" tip="只写入勾选的项，作为手动修改保存，重新摘要后仍然保留。" @close="emit('close')">
     <div class="bbs-refile-review">
-      <p class="bbs-field-hint">
-        新角色 {{ review.added.length }} 个，档案改动 {{ review.changes.length }} 项。勾选要写入的项，未勾选的不写入；写入的内容作为手动修改保存，重新摘要后仍然保留。
-      </p>
-      <p v-if="partial" class="bbs-callout is-warning">本次还没有做完。应用后清除进度，未处理的楼层和角色不再继续；需要完整的结果时先关闭此窗口，再点「继续」。</p>
+      <p v-if="partial" class="bbs-callout is-warning">还没有做完，现在应用会清除进度，未处理的楼层和角色不再继续。</p>
       <p v-if="skipped.length" class="bbs-callout">以下批次没有可用的回复，已跳过：{{ skipped.join('；') }}。</p>
 
       <section v-if="review.added.length" class="bbs-refile-section" aria-label="新角色">
@@ -74,7 +71,7 @@ function apply() {
             <span v-if="item.fields.length" class="bbs-refile-fields">
               <span v-for="f in item.fields" :key="f.key" class="bbs-refile-field"><b>{{ f.label }}</b>{{ f.value }}</span>
             </span>
-            <span v-else class="bbs-refile-muted">原文没有写到身份、性别、年龄、外貌或性格，只记名字。</span>
+            <span v-else class="bbs-refile-muted">原文没有写到档案内容，只记名字。</span>
             <span class="bbs-refile-evidence">原文：{{ item.appear }}</span>
           </span>
         </label>
@@ -99,7 +96,7 @@ function apply() {
         </div>
       </section>
 
-      <p v-if="empty" class="bbs-callout">没有找到漏记的角色，现有角色的档案也没有需要改动的地方。</p>
+      <p v-if="empty" class="bbs-callout">没有找到漏记的角色，现有档案也不需要改动。</p>
     </div>
     <footer class="bbs-modal-foot bbs-refile-foot">
       <button class="bbs-btn" type="button" @click="emit('close')">关闭</button>
@@ -110,55 +107,28 @@ function apply() {
 </template>
 
 <style scoped>
-.bbs-refile-review { display: flex; flex-direction: column; gap: 14px; min-width: 0; flex-shrink: 0; }
-/* 列表长时弹窗内部滚动;操作键贴在底部,不用滚到最后才能点 */
-.bbs-refile-foot {
-  position: sticky;
-  bottom: -18px;
-  z-index: 1;
-  margin: 0 -18px -18px;
-  padding: 12px 18px;
-  border-top: 1px solid var(--bbs-line);
-  background: var(--bbs-surface);
-}
+.bbs-refile-review { display: flex; flex-direction: column; flex-shrink: 0; gap: 20px; min-width: 0; }
 .bbs-refile-review > p { margin: 0; }
-.bbs-refile-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.bbs-refile-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--bbs-line); }
-.bbs-refile-section-title { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; color: var(--bbs-ink); }
-.bbs-refile-count {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 18px; height: 18px; padding: 0 5px;
-  border-radius: var(--bbs-radius-pill); background: var(--bbs-surface-2);
-  font-size: 11px; font-weight: 600; color: var(--bbs-ink-soft); font-variant-numeric: tabular-nums;
-}
-.bbs-refile-group { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
-.bbs-refile-group > .bbs-refile-name { padding-left: 4px; }
-/* 勾选行:整行可点,复选框固定方形不被长文本挤扁 */
-.bbs-refile-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 8px;
-  border-radius: var(--bbs-radius-sm);
-  cursor: pointer;
-}
-.bbs-refile-item:hover { background: var(--bbs-surface-2); }
-.bbs-refile-check { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--bbs-accent); cursor: pointer; }
-.bbs-refile-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
-.bbs-refile-name { font-size: 13px; font-weight: 650; color: var(--bbs-ink); overflow-wrap: anywhere; }
-.bbs-refile-name small { margin-left: 8px; font-size: 11.5px; font-weight: 500; color: var(--bbs-ink-muted); font-variant-numeric: tabular-nums; }
+/* 列表长时弹窗内部滚动；操作键贴在底部，不用滚到最后才能点 */
+.bbs-refile-foot { position: sticky; bottom: calc(var(--bbs-modal-pad) * -1); z-index: 1; margin: 0 calc(var(--bbs-modal-pad) * -1) calc(var(--bbs-modal-pad) * -1); padding: 14px var(--bbs-modal-pad); border-top: .5px solid var(--bbs-line); background: var(--bbs-surface); }
+.bbs-refile-section { display: flex; flex-direction: column; min-width: 0; }
+.bbs-refile-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 8px; }
+.bbs-refile-section-title { display: inline-flex; align-items: baseline; gap: 8px; font-size: 16px; font-weight: 600; color: var(--bbs-ink); }
+.bbs-refile-count { font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
+.bbs-refile-group { display: flex; flex-direction: column; padding: 14px 0 6px; border-top: .5px solid var(--bbs-line); }
+.bbs-refile-group .bbs-refile-item { padding: 8px 0; border-top: 0; }
+/* 勾选行：整行可点，复选框固定方形不被长文本挤扁 */
+.bbs-refile-item { display: flex; align-items: flex-start; gap: 12px; padding: 14px 0; border-top: .5px solid var(--bbs-line); cursor: pointer; }
+.bbs-refile-check { flex: 0 0 auto; width: 18px; height: 18px; margin: 5px 0 0; cursor: pointer; }
+.bbs-refile-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; min-width: 0; }
+.bbs-refile-name { font: 600 19px/1.5 var(--bbs-font-reading); letter-spacing: .02em; color: var(--bbs-ink); overflow-wrap: anywhere; }
+.bbs-refile-name small { margin-left: 10px; font: 400 13px/1.5 var(--bbs-font-sans); letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
 .bbs-refile-fields { display: flex; flex-direction: column; gap: 2px; }
-.bbs-refile-field,
-.bbs-refile-old,
-.bbs-refile-new { font-size: 13px; line-height: 1.7; color: var(--bbs-ink); overflow-wrap: anywhere; }
-.bbs-refile-field b,
-.bbs-refile-old b,
-.bbs-refile-new b { display: inline-block; min-width: 3em; margin-right: 6px; font-size: 12px; font-weight: 500; color: var(--bbs-ink-muted); }
+.bbs-refile-field, .bbs-refile-old, .bbs-refile-new { font-size: 14px; line-height: 1.75; color: var(--bbs-ink); overflow-wrap: anywhere; }
+.bbs-refile-field b, .bbs-refile-old b, .bbs-refile-new b { display: inline-block; min-width: 3em; margin-right: 8px; font-size: 13px; font-weight: 400; color: var(--bbs-ink-muted); }
+.bbs-refile-old b, .bbs-refile-new b { min-width: 1.4em; }
 .bbs-refile-old { color: var(--bbs-ink-soft); }
-.bbs-refile-label { font-size: 12px; font-weight: 600; color: var(--bbs-accent); }
-.bbs-refile-muted { font-size: 12.5px; color: var(--bbs-ink-muted); }
-.bbs-refile-evidence { padding-left: 8px; border-left: 2px solid var(--bbs-line); font-size: 12px; line-height: 1.7; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
-@media (max-width: 640px), (pointer: coarse) {
-  .bbs-refile-item { padding: 12px 6px; }
-}
+.bbs-refile-label { padding-top: 3px; font-size: 13px; font-weight: 600; color: var(--bbs-ink-soft); }
+.bbs-refile-muted { font-size: 13.5px; color: var(--bbs-ink-muted); }
+.bbs-refile-evidence { font-size: 13px; line-height: 1.75; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
 </style>

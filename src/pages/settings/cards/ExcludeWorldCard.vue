@@ -7,10 +7,12 @@
  */
 import Collapsible from '@/components/Collapsible.vue';
 import Icon from '@/components/Icon.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import { apiSettings } from '@/api/settings';
 import { getContext } from '@/st/context';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import NamePickerDialog from '../NamePickerDialog.vue';
+import SettingRow from '../SettingRow.vue';
 import { describeWiPatternPreview, loadBoundEntryNames, type BoundEntryNames } from '../wiPatternPreview';
 
 const pickerOpen = ref(false);
@@ -93,25 +95,17 @@ onUnmounted(() => clearTimeout(previewTimer));
 
 <template>
   <Collapsible class="prism-settings-card" title="排除世界书内容" :open="false">
-    <p class="bbs-field-hint">
-      逐楼摘要和生成创作规划时会激活世界书作为参考（总结、二次总结和较早楼层合并摘要不读世界书）。可在此排除与剧情记忆无关的条目（如全局挂载的知识书、规则说明），以节省 token、减少干扰。只影响这两项，不改动正文使用的世界书。
-    </p>
-
     <!-- 渲染世界书模板:配合「提示词模板(ST-Prompt-Template)」等插件 -->
-    <label class="bbs-switch-row">
-      <span class="bbs-field-label">渲染世界书模板</span>
+    <SettingRow label="渲染世界书模板" tip="逐楼摘要和生成创作规划前，展开世界书条目里的宏，并执行提示词模板（EJS）代码。条目里有修改变量的代码时，每次都会多执行一次，这时可以关闭。">
       <input v-model="apiSettings.renderWorldInfoTemplates" type="checkbox" role="switch" class="bbs-checkbox bbs-switch" />
-    </label>
-    <p class="bbs-field-hint">
-      逐楼摘要和生成创作规划前展开世界书条目中的宏并执行提示词模板（EJS）代码，使用渲染后的内容。条目中含修改变量的代码时，每次逐楼摘要和生成规划都会额外执行一次，此时可关闭。
-    </p>
+    </SettingRow>
 
     <hr class="bbs-rule" />
 
     <!-- 整本排除:与排除角色同款的搜索+勾选弹窗 -->
     <div class="bbs-channel-bar">
-      <span class="bbs-field-label">整本排除 · 已选 {{ apiSettings.excludedWorldNames.length }} 本</span>
-      <button class="bbs-btn bbs-btn-primary bbs-btn-sm" type="button" @click="pickerOpen = true">
+      <span class="bbs-field-label">整本排除 · 已选 {{ apiSettings.excludedWorldNames.length }} 本<InfoTip label="整本排除" text="逐楼摘要和生成创作规划时不参考这些世界书，节省 token、减少干扰，适合全局挂载的知识书、规则说明。不影响正文使用的世界书；总结本来就不读世界书。" /></span>
+      <button class="bbs-btn bbs-btn-sm" type="button" @click="pickerOpen = true">
         <Icon name="edit" /> 编辑名单
       </button>
     </div>
@@ -123,15 +117,13 @@ onUnmounted(() => clearTimeout(previewTimer));
         </button>
       </li>
     </ul>
-    <p v-else class="bbs-field-hint">未排除任何世界书，激活的条目均作为逐楼摘要和规划的参考。</p>
 
     <hr class="bbs-rule" />
 
     <!-- 按条目名过滤:复刻清洗标签的输入框 + chips -->
     <div class="bbs-field-head">
-      <span class="bbs-field-label">按条目名过滤</span>
+      <span class="bbs-field-label">按条目名过滤<InfoTip label="按条目名过滤">逐楼摘要和生成创作规划时，跳过备注名（comment）包含这些文字的条目，不区分大小写：填 <code>附加</code> 可匹配「附加设定」。{{ '\n' }}规则按正则解析：<code>^规则</code> 表示以「规则」开头；要按原样匹配括号、点、星号等符号时，前面加 <code>\</code>，如 <code>\[NPC\]</code>。{{ '\n' }}默认的 <code>\[mvu[\s\S]*?\]</code> 用来过滤 MVU 变量框架的条目，不需要时可以移除。</InfoTip></span>
     </div>
-    <p class="bbs-field-hint">填写条目的备注名（comment），按<strong>包含</strong>匹配，不区分大小写：填 <code>附加</code> 可匹配「附加设定」。规则按正则解析，<code>[ ] ( ) . * + ? ^ $ | \</code> 有特殊含义，按原样匹配请在前面加 <code>\</code>，如条目名带方括号时写 <code>\[NPC\]</code>；<code>^规则</code> 表示以「规则」开头。输入时预览当前聊天使用的世界书中会命中的条目。只对未整本排除的世界书生效。默认包含一条 <code>\[mvu[\s\S]*?\]</code>，用于过滤 MVU 变量框架的机制条目，不需要时可删除。</p>
     <div class="bbs-striptag-bar">
       <input
         v-model="wiPatternDraft"
@@ -141,7 +133,7 @@ onUnmounted(() => clearTimeout(previewTimer));
         aria-label="要排除的条目名或正则"
         @keydown.enter.prevent="addWiPattern"
       />
-      <button class="bbs-btn bbs-btn-primary bbs-btn-sm" type="button" @click="addWiPattern">
+      <button class="bbs-btn bbs-btn-sm" type="button" @click="addWiPattern">
         <Icon name="plus" /> 添加
       </button>
     </div>
@@ -154,7 +146,6 @@ onUnmounted(() => clearTimeout(previewTimer));
         </button>
       </li>
     </ul>
-    <p v-else class="bbs-field-hint">暂无规则。</p>
 
     <NamePickerDialog
       :open="pickerOpen"
@@ -175,8 +166,5 @@ onUnmounted(() => clearTimeout(previewTimer));
 
 <style scoped>
 /* 规则命中预览:紧跟在输入框下方,长条目名可换行 */
-.prism-wi-preview {
-  margin: 8px 0 0;
-  overflow-wrap: anywhere;
-}
+.prism-wi-preview { margin: 8px 0 0; overflow-wrap: anywhere; }
 </style>

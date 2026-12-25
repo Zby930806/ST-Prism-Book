@@ -19,7 +19,7 @@ const { editKey, editTag } = leafEdit;
 <template>
   <div class="bbs-fp-groups">
     <template v-for="g in groups" :key="g.title">
-      <FloorSection v-if="g.tags.length" :icon="g.icon" :title="g.title">
+      <FloorSection v-if="g.tags.length" :title="g.title">
         <div class="bbs-fp-flow">
           <template v-for="tag in g.tags" :key="tag.key">
             <DeltaTagEditor v-if="editKey === tag.key" :tag="tag" />
@@ -47,78 +47,18 @@ const { editKey, editTag } = leafEdit;
 </template>
 
 <style scoped>
-/* 各类目是「标题 + 分隔线」的分区(FloorSection),不再套卡片;分区之间留白区分 */
-.bbs-fp-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-top: 14px;
-}
-/* 变动条纵向堆叠(每条独占一行):账册式条目——一行一条、左对齐、内容自然换行。 */
-.bbs-fp-flow {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-/* 变动条(只读=按钮,可点编辑):徽标钉左上,右侧主/副文本左对齐。
-   直接坐落在 bg 外层卡上,用抬起面(surface)——与摘要正文块同一层;色彩只落在左侧徽标,条目本体素净。 */
-.bbs-fp-tagline {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  width: 100%;
-  margin: 0;
-  padding: 7px 10px;
-  border-radius: var(--bbs-radius-sm);
-  border: 1px solid var(--bbs-line);
-  background: var(--bbs-surface);
-  color: var(--bbs-ink);
-  font-family: var(--bbs-font-sans);
-  text-align: left;
-}
-.bbs-fp-tagline.is-btn {
-  cursor: pointer;
-  transition:
-    border-color var(--bbs-dur) var(--bbs-ease),
-    box-shadow var(--bbs-dur) var(--bbs-ease);
-}
-.bbs-fp-tagline.is-btn:hover:not(:disabled) {
-  border-color: var(--bbs-accent);
-  box-shadow: 0 0 0 2px var(--bbs-accent-soft);
-}
-.bbs-fp-tagline:disabled {
-  cursor: default;
-}
-/* op 徽标:外观在 base.css 的 .bbs-op-badge(与重新生成对比共用),这里只管与右侧文字的对齐 */
-.bbs-fp-op {
-  margin-top: 1px;
-}
-/* 主/副文本:纵向堆叠,主文本正常色、副文本淡色小字 */
-.bbs-fp-tagbody {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.bbs-fp-tagmain {
-  font-size: var(--bbs-fs-sm);
-  line-height: 1.45;
-  color: var(--bbs-ink);
-  word-break: break-word;
-}
-.bbs-fp-tagsub {
-  font-size: var(--bbs-fs-meta);
-  line-height: 1.5;
-  color: var(--bbs-ink-soft);
-  word-break: break-word;
-}
-/* 手机与触屏:条目加高到 40px 以上,便于点按 */
-@media (max-width: 640px), (pointer: coarse) {
-  .bbs-fp-tagline {
-    padding-top: 10px;
-    padding-bottom: 10px;
-  }
-}
+.bbs-fp-groups { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
+.bbs-fp-flow { display: flex; flex-direction: column; min-width: 0; }
+/* 一条变动一行，整行可点编辑：平时没有底色，停上去才亮；左右外扩，文字仍和标题对齐 */
+.bbs-fp-tagline { display: flex; align-items: flex-start; gap: 10px; width: calc(100% + 24px); margin: 0 -12px; padding: 7px 12px; border: 0; border-radius: 12px; background: transparent; color: var(--bbs-ink); text-align: left; transition: background var(--bbs-dur) var(--bbs-ease); }
+.bbs-fp-tagline.is-btn { cursor: pointer; }
+.bbs-fp-tagline.is-btn:hover:not(:disabled) { background: var(--bbs-tint); }
+.bbs-fp-tagline:disabled { cursor: default; }
+/* 变动徽标的外观在 base.css 的 .bbs-op-badge（与重新生成对比共用），这里只管与右侧文字的对齐 */
+.bbs-fp-op { margin-top: 1px; }
+.bbs-fp-tagbody { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
+.bbs-fp-tagmain { font-size: 14px; line-height: 1.6; color: var(--bbs-ink); word-break: break-word; }
+.bbs-fp-tagsub { font-size: 13px; line-height: 1.65; color: var(--bbs-ink-muted); word-break: break-word; }
+/* 手机与触屏：条目加高到 40px 以上，便于点按 */
+@media (max-width: 640px), (pointer: coarse) { .bbs-fp-tagline { padding-top: 10px; padding-bottom: 10px; } }
 </style>

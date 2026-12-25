@@ -27,9 +27,9 @@ const {
         </template>
         · 合并为 {{ levelLabel(selectionSummary.level) }}
       </template>
-      <template v-else>勾选相邻的几条来合并</template>
+      <template v-else>已选 0 条</template>
     </span>
-    <span v-if="selectionSummary.count >= 2 && !canMerge" class="bbs-select-warn">要选相邻的条目</span>
+    <span v-if="selectionSummary.count >= 2 && !canMerge" class="bbs-select-warn">相邻的条目才能合并</span>
     <button
       class="bbs-btn bbs-btn-sm"
       type="button"
@@ -71,8 +71,7 @@ const {
     confirmText="合并"
     @confirm="runMerge"
   >
-    把选中的 {{ selectionSummary.count }} 条合并成一条{{ levelLabel(selectionSummary.level) }}（不受自动总结的数量限制）。
-    原条目会收入新总结，不会删除；删除新总结即可还原。是否继续？
+    把选中的 {{ selectionSummary.count }} 条合并成一条{{ levelLabel(selectionSummary.level) }}。原条目收进新总结，删除新总结即可还原。
   </ConfirmDialog>
 
   <!-- 批量删除确认:选中总结代表整段历史,会连同其收纳的下层节点永久删除。 -->
@@ -85,52 +84,19 @@ const {
     tone="danger"
     @confirm="runDeleteSelected"
   >
-    将永久删除选中的 {{ selectionSummary.count }} 项（共 {{ selectionDeleteSummary.leaves }} 条逐楼摘要、{{ selectionDeleteSummary.summaries }} 条总结）。
-    删除总结会连带删除它合并的摘要；逐楼摘要带来的物品、计划、时间地点等会按剩下的摘要重新计算，原楼层保持隐藏。
-    <template v-if="selectionDeleteSummary.imported">导入的旧总结覆盖的楼层会重新显示。</template>
-    删除后无法撤销，继续吗？
+    将永久删除 {{ selectionDeleteSummary.leaves }} 条逐楼摘要、{{ selectionDeleteSummary.summaries }} 条总结（包括所选总结合并的内容），无法撤销。物品、计划等按剩下的摘要重新计算，原楼层保持隐藏。<template v-if="selectionDeleteSummary.imported">导入的旧总结覆盖的楼层会重新显示。</template>
   </ConfirmDialog>
 </template>
 
 <style scoped>
-/* —— 选择模式底部操作条:sticky 贴底 —— */
-.bbs-select-bar {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 12px;
-  margin-top: 14px;
-  padding: 12px 14px;
-  padding-bottom: max(12px, env(safe-area-inset-bottom));
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius);
-  background: var(--bbs-surface);
-}
-.bbs-select-info {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--bbs-ink-soft);
-  font-variant-numeric: tabular-nums;
-}
-.bbs-select-warn {
-  flex: 0 0 auto;
-  font-size: 11px;
-  color: var(--bbs-warning);
-  background: var(--bbs-warning-soft);
-  border-radius: var(--bbs-radius-sm);
-  padding: 2px 8px;
-}
-.bbs-select-bar .bbs-spin {
-  width: 12px;
-  height: 12px;
-}
+/* 贴在页面底部、导航上方 14px：浮起来的一块，盖得住下面的正文。贴边是从滚动区的内边距算起的，要减掉末尾的留白 */
+.bbs-select-bar { position: sticky; bottom: calc(14px - var(--bbs-tail, 0px)); z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 18px; padding: 10px 12px 10px 20px; border-radius: 26px; background: var(--bbs-surface); box-shadow: 0 0 0 .5px var(--bbs-line-strong), var(--bbs-float-shadow); }
+.bbs-select-info { flex: 1 1 auto; min-width: 0; font-size: 13.5px; line-height: 1.7; font-variant-numeric: tabular-nums; color: var(--bbs-ink-soft); }
+.bbs-select-warn { flex: 0 0 auto; padding: 2px 10px; border-radius: var(--bbs-radius-pill); background: var(--bbs-warning-soft); font-size: 13px; color: var(--bbs-warning); }
+.bbs-select-bar .bbs-spin { width: 12px; height: 12px; }
 @media (max-width: 640px) {
-  .bbs-select-bar { gap: 8px; padding: 12px; }
-  .bbs-select-info, .bbs-select-warn { flex-basis: 100%; }
+  .bbs-select-bar { padding: 12px; }
+  .bbs-select-info, .bbs-select-warn { flex-basis: 100%; padding: 0 8px; }
+  .bbs-select-bar .bbs-btn { flex: 1 1 auto; padding: 6px 10px; }
 }
 </style>

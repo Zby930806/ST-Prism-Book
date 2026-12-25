@@ -16,7 +16,8 @@ export type PromptKey = 'summary' | 'resummary' | 'resummary2' | 'jailbreak' | '
 export interface PromptMeta {
   key: PromptKey;
   label: string;
-  hint: string;
+  /** 这份提示词做什么用、有什么限制：编辑窗口标题旁的 ⓘ */
+  tip: string;
   /** 当前选用版本的内置文本(摘要、总结、二次总结、时间标签随「内置提示词版本」变化) */
   readonly builtin: string;
   /** 各版本的内置文本:自定义内容照其中任何一版改写、而那一版没变,都不算「内置已更新」 */
@@ -32,7 +33,7 @@ export const PROMPT_METAS: PromptMeta[] = [
   {
     key: 'summary',
     label: '摘要提示词',
-    hint: '将一楼的对话整理为记忆：摘要正文，以及时间、地点、物品、计划等变化。摘要字数在「摘要设置」中调整。',
+    tip: '把一楼对话整理为记忆：摘要正文，以及时间、地点、物品、计划等变化。摘要字数在「摘要设置」中调整。',
     get builtin() { return builtinPrompt('summary'); },
     get builtins() { return [builtinPrompt('summary', 'classic'), builtinPrompt('summary', 'compact')]; },
     macros: SUMMARY_MACROS,
@@ -40,7 +41,7 @@ export const PROMPT_METAS: PromptMeta[] = [
   {
     key: 'resummary',
     label: '总结提示词',
-    hint: '将多条楼层摘要合并为一条 L1 总结，字数取「摘要设置」中的「总结字数」；为 0 时由「字数档位」决定，「摘要字数」高于档位默认值时按比例放大，最多 3 倍。精简版在「总结字数」为 0 时把上限放宽到输入的一半（精简档四成）。',
+    tip: '把多条楼层摘要合并为一条总结（L1）。字数在「摘要设置」中调整。',
     get builtin() { return builtinPrompt('resummary'); },
     get builtins() { return [builtinPrompt('resummary', 'classic'), builtinPrompt('resummary', 'compact')]; },
     macros: RESUMMARY_MACROS,
@@ -48,7 +49,7 @@ export const PROMPT_METAS: PromptMeta[] = [
   {
     key: 'resummary2',
     label: '二次总结提示词',
-    hint: '将多条总结向上合并一层（L1 及以上 → 更高一层）。旧版的字数按输入长度计算：详细约 40%–50%，精简约 30%–40%，不超过「摘要设置」中的「二次总结字数」。精简版写成按日期排列的大事记，输出 timeline 数组（一个场合一项），由插件接成一段文字保存。',
+    tip: '把多条总结向上合并一层。字数上限在「摘要设置」中调整。精简版写成按日期排列的大事记：输出 timeline 数组（一个场合一项），由插件接成一段文字保存。',
     get builtin() { return builtinPrompt('resummary2'); },
     get builtins() { return [builtinPrompt('resummary2', 'classic'), builtinPrompt('resummary2', 'compact')]; },
     macros: RESUMMARY2_MACROS,
@@ -56,7 +57,7 @@ export const PROMPT_METAS: PromptMeta[] = [
   {
     key: 'jailbreak',
     label: '任务说明（旧称破限）' ,
-    hint: '位于最前面的 system 消息，说明这是整理资料的任务及资料的边界。可选默认、自定义、禁用；自定义留空时不发送。',
+    tip: '放在请求最前面的 system 消息，说明这是整理资料的任务及资料的边界。自定义留空时不发送。',
     builtin: JAILBREAK_PROMPT,
     builtins: [JAILBREAK_PROMPT],
     macros: [],
@@ -64,7 +65,7 @@ export const PROMPT_METAS: PromptMeta[] = [
   {
     key: 'timeTag',
     label: '时间标签提示词',
-    hint: '发送给正文模型，要求每条回复前后写入时间标签，作为剧情时间的锚点，摘要和后续剧情据此对齐。开启「启用自动摘要」后生效；留空时使用内置默认。',
+    tip: '发给正文模型，要求每条回复前后写入时间标签，作为剧情时间的锚点。开启「启用自动摘要」后生效；留空时使用内置版本。',
     get builtin() { return builtinTimeTagPrompt(); },
     get builtins() { return [TIME_TAG_PROMPT, TIME_TAG_PROMPT_COMPACT]; },
     macros: [],
@@ -72,7 +73,7 @@ export const PROMPT_METAS: PromptMeta[] = [
   {
     key: 'outline',
     label: '规划生成提示词',
-    hint: '「创作规划」生成草稿时（按创作要求生成、一键生成、按讨论修改）发给规划 API 的要求：模型的身份、原则、人物怎么写、规划内容怎么写。任务说明和内容边界不随规划请求发送，需要时可以写在这里。不支持宏。',
+    tip: '生成规划草稿时发给规划 API 的要求：模型的身份、原则，人物和规划内容怎么写。任务说明和内容边界不随规划请求发送，需要时可以写在这里。不支持宏。',
     builtin: OUTLINE_GUIDE,
     builtins: [OUTLINE_GUIDE],
     macros: [],
@@ -81,7 +82,7 @@ export const PROMPT_METAS: PromptMeta[] = [
   {
     key: 'outlineGuidance',
     label: '规划注入指引',
-    hint: '规划启用后，每次生成正文时随当前阶段一起发给正文模型的写作要求。每次生成都会发送，写得越长占用的上下文越多。也可以写酒馆的宏（如 {{user}}、{{char}}），由酒馆在发送时替换。',
+    tip: '规划启用后，每次生成正文时随当前阶段一起发给正文模型的写作要求，写得越长占用的上下文越多。也可以写酒馆的宏（如 {{user}}、{{char}}）。',
     builtin: OUTLINE_GUIDANCE_TEMPLATE,
     builtins: [OUTLINE_GUIDANCE_TEMPLATE],
     macros: [{ token: OUTLINE_PACE_MACRO, desc: '当前「推进节奏」对应的一句要求（慢、适中、快各不相同）；删掉这个宏就不发送这一句' }],
@@ -90,7 +91,7 @@ export const PROMPT_METAS: PromptMeta[] = [
   {
     key: 'outlineProgress',
     label: '推进条件检查提示词',
-    hint: '检查当前阶段的推进条件是否已在正文中满足时，发给规划 API 的判断标准。不支持宏。',
+    tip: '检查当前阶段的推进条件是否已在正文中满足时，发给规划 API 的判断标准。不支持宏。',
     builtin: OUTLINE_PROGRESS_GUIDE,
     builtins: [OUTLINE_PROGRESS_GUIDE],
     macros: [],

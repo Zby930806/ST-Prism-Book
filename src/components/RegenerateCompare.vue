@@ -62,9 +62,7 @@ function keep() {
       <header class="bbs-modal-head">
         <span class="bbs-modal-title">楼层 #{{ preview.floor }}：选一份保留</span>
       </header>
-      <p class="prism-compare-note">
-        新摘要尚未写入。选择「用新的」将替换本楼摘要及其带来的时间、物品、角色、计划等变化；包含本楼的上层总结将作废，之后按设置重新生成。选择「保留现在的」不做任何修改。
-      </p>
+      <p class="prism-compare-note">用新的会替换本楼摘要和它带来的状态变化，包含本楼的总结之后重新生成。</p>
       <div class="prism-compare-cols">
         <section v-for="side in sides" :key="side.key" class="prism-compare-col" :class="`is-${side.key}`" :aria-label="side.label">
           <h3 class="prism-compare-label">{{ side.label }}<span class="prism-compare-count">{{ side.chars }} 字</span></h3>
@@ -97,138 +95,35 @@ function keep() {
 </template>
 
 <style scoped>
-.prism-compare {
-  max-width: 880px;
-}
+.prism-compare { max-width: 880px; }
 /* 内容长时弹窗内部滚动;两个选择按钮贴在底部,不用滚到最后才能点 */
-.prism-compare .bbs-modal-foot {
-  position: sticky;
-  bottom: -18px;
-  margin: 0 -18px -18px;
-  padding: 12px 18px;
-  border-top: 1px solid var(--bbs-line);
-  background: var(--bbs-surface);
-}
-.prism-compare-note {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: var(--bbs-ink-muted);
-}
-.prism-compare-cols {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  /* 弹窗是可滚动的纵向 flex:两栏不能被压扁,否则内容会盖到下面的按钮上 */
-  flex-shrink: 0;
-}
-.prism-compare-col {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius);
-  background: var(--bbs-bg);
-}
-/* 新结果描一道强调色边,一眼分清哪份是新的 */
-.prism-compare-col.is-next {
-  border-color: var(--bbs-accent);
-  box-shadow: 0 0 0 1px var(--bbs-accent-soft);
-}
-.prism-compare-label {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--bbs-ink);
-}
-.prism-compare-col.is-next .prism-compare-label {
-  color: var(--bbs-accent);
-}
-.prism-compare-count {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--bbs-ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-.prism-compare-meta {
-  margin: 0;
-  font-size: 12px;
-  color: var(--bbs-ink-muted);
-  overflow-wrap: anywhere;
-}
-.prism-compare-icon {
-  margin-right: 4px;
-  vertical-align: -0.15em;
-}
-.prism-compare-text {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.75;
-  color: var(--bbs-ink);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.prism-compare-text.is-muted,
-.prism-compare-none {
-  color: var(--bbs-ink-muted);
-}
-.prism-compare-changes {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--bbs-line);
-}
-.prism-compare-none {
-  margin: 0;
-  font-size: 12px;
-}
-.prism-compare-group-title {
-  display: block;
-  margin-bottom: 4px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--bbs-ink-soft);
-}
-.prism-compare-group ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.prism-compare-group li {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--bbs-ink);
-}
+.prism-compare .bbs-modal-foot { position: sticky; bottom: calc(var(--bbs-modal-pad) * -1); margin: 0 calc(var(--bbs-modal-pad) * -1) calc(var(--bbs-modal-pad) * -1); padding: 14px var(--bbs-modal-pad) 18px; border-top: .5px solid var(--bbs-line); background: var(--bbs-surface); }
+.prism-compare-note { margin: 0; font-size: 13.5px; line-height: 1.7; color: var(--bbs-ink-muted); }
+/* 两份并排，中间一条细线；弹窗是可滚动的纵向 flex：两栏不能被压扁，否则内容会盖到下面的按钮上 */
+.prism-compare-cols { flex-shrink: 0; display: grid; grid-template-columns: 1fr 1fr; }
+.prism-compare-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.prism-compare-col:first-child { padding-right: 24px; }
+.prism-compare-col + .prism-compare-col { padding-left: 24px; border-left: .5px solid var(--bbs-line-strong); }
+.prism-compare-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; color: var(--bbs-ink); }
+/* 新结果的标题用强调色,一眼分清哪份是新的 */
+.prism-compare-col.is-next .prism-compare-label { color: var(--bbs-accent); }
+.prism-compare-count { font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--bbs-ink-muted); }
+.prism-compare-meta { margin: 0; font-size: 13px; color: var(--bbs-ink-muted); overflow-wrap: anywhere; }
+.prism-compare-icon { margin-right: 4px; vertical-align: -0.15em; }
+.prism-compare-text { margin: 0; font: 400 16px/1.85 var(--bbs-font-reading); color: var(--bbs-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.prism-compare-text.is-muted, .prism-compare-none { color: var(--bbs-ink-muted); }
+.prism-compare-changes { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: .5px solid var(--bbs-line); }
+.prism-compare-none { margin: 0; font-size: 13px; }
+.prism-compare-group-title { display: block; margin-bottom: 4px; font-size: 13px; color: var(--bbs-ink-muted); }
+.prism-compare-group ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.prism-compare-group li { display: flex; align-items: flex-start; gap: 8px; font-size: 13.5px; line-height: 1.65; color: var(--bbs-ink); }
 /* 徽标外观在 base.css 的 .bbs-op-badge（与楼层面板共用），这里只管与右侧文字的对齐 */
-.prism-compare-op {
-  margin-top: 2px;
-}
-.prism-compare-tag {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-wrap: anywhere;
-}
-.prism-compare-sub {
-  font-size: 11.5px;
-  color: var(--bbs-ink-muted);
-}
+.prism-compare-op { margin-top: 1px; }
+.prism-compare-tag { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.prism-compare-sub { font-size: 12.5px; color: var(--bbs-ink-muted); }
 @media (max-width: 640px) {
-  .prism-compare-cols {
-    grid-template-columns: 1fr;
-  }
+  .prism-compare-cols { grid-template-columns: 1fr; }
+  .prism-compare-col:first-child { padding: 0 0 20px; }
+  .prism-compare-col + .prism-compare-col { padding: 18px 0 0; border-left: 0; border-top: .5px solid var(--bbs-line-strong); }
 }
 </style>

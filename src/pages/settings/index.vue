@@ -5,9 +5,9 @@
  * 卡片默认收起；「注入设置」在时间标签提示词超出预算时自动展开（见 InjectionCard）。
  */
 import './settings.css';
-import Icon from '@/components/Icon.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import PageHeader from '@/components/PageHeader.vue';
-import { apiSettings } from '@/api/settings';
+import { API_KEY_STORAGE_NOTE, apiSettings } from '@/api/settings';
 import { checkUpdateNow, defaultSwitchTarget, INTERNAL_UPDATE_NOTICE, LINE_LABEL, openSwitchDialog, openUpdateDialog, spaced, updateState } from '@/memory/update';
 import { computed, ref, useId } from 'vue';
 import ApiChannelsCard from './cards/ApiChannelsCard.vue';
@@ -27,30 +27,28 @@ import DataApiCard from './cards/DataApiCard.vue';
 import SettingsBackupCard from './cards/SettingsBackupCard.vue';
 import RestoreHiddenFloors from './RestoreHiddenFloors.vue';
 
-/* 总开关：读屏名称固定为功能名，开关状态由 aria-checked 表达，说明文字作为描述。 */
+/* 总开关：读屏名称固定为功能名，开关状态由 aria-checked 表达，说明作为描述。 */
 const masterDescId = useId();
+const MASTER_TIP = '停用后不再摘要和注入，也不再隐藏新的楼层，已有记忆保留。之前隐藏的旧楼层仍保持隐藏，停用后可在这里恢复显示。';
 
 /* —— 版本与更新：有新版本时「更新」打开更新窗口（App 上的 UpdateDialog）；没有时可以手动检查一次（checkUpdateNow，结果用提示告知） —— */
 
 /* 更新线路：安装来源是本扩展的 GitHub 仓库或码云镜像（或酒馆连不上安装来源）时显示，可以改用另一条 */
 const lineText = computed(() => {
   const { line, sourceUnreachable } = updateState;
-  if (!line) return '酒馆服务器连不上本扩展的安装来源。国内网络可以改用码云镜像，和 GitHub 内容相同。';
-  const state = sourceUnreachable ? '（酒馆服务器连不上）' : '';
-  return line === 'github'
-    ? `更新线路：GitHub${state}。国内网络连不上 GitHub 时，可以改用码云镜像，两边内容相同。`
-    : `更新线路：码云（国内镜像）${state}，和 GitHub 内容相同。`;
+  if (!line) return '酒馆连不上安装来源';
+  return `更新线路：${LINE_LABEL[line]}${sourceUnreachable ? '（酒馆连不上）' : ''}`;
 });
 const switchButton = computed(() => spaced(`改用${LINE_LABEL[defaultSwitchTarget()]}`));
 
 /* 设置目录：只在页内跳转，不改配置。 */
 const settingsRoot = ref<HTMLElement | null>(null);
 const SETTINGS_GROUPS = [
-  { id: 'common', label: '常用设置', icon: 'settings', hint: 'API · 摘要 · 外观' },
-  { id: 'memory', label: '记忆与召回', icon: 'summary', hint: '注入 · 向量记忆' },
-  { id: 'prompts', label: '提示词', icon: 'edit', hint: '编辑 · 恢复默认' },
-  { id: 'advanced', label: '高级过滤', icon: 'vars', hint: '排除 · 内容清洗' },
-  { id: 'data', label: '数据与迁移', icon: 'upload', hint: '新对话 · 旧版迁移 · 设置备份' },
+  { id: 'common', label: '常用设置' },
+  { id: 'memory', label: '记忆与召回' },
+  { id: 'prompts', label: '提示词' },
+  { id: 'advanced', label: '高级过滤' },
+  { id: 'data', label: '数据与迁移' },
 ] as const;
 function goToSettingsGroup(id: string) {
   // 限定在本页根节点内，兼容 ST 的 Shadow DOM，不修改宿主页面 hash。
@@ -63,31 +61,23 @@ function goToSettingsGroup(id: string) {
 
 <template>
   <section ref="settingsRoot" class="bbs-page prism-settings">
-    <PageHeader
-      icon="settings"
-      title="设置"
-      description="摘要所用的 API、记录范围、注入正文的内容和界面外观。"
-    >
+    <PageHeader title="设置">
       <template #actions>
-        <div class="bbs-ver-row">
-          <span class="bbs-ver" :title="INTERNAL_UPDATE_NOTICE">v{{ updateState.current || '—' }}</span>
-          <button
-            v-if="updateState.available"
-            class="bbs-btn bbs-btn-primary bbs-btn-sm"
-            type="button"
-            :disabled="updateState.updating"
-            :title="updateState.latest ? '更新到 v' + updateState.latest : '更新到最新版本'"
-            @click="openUpdateDialog"
-          >{{ updateState.updating ? '更新中…' : '更新' }}</button>
-          <button
-            v-else
-            class="bbs-btn bbs-btn-sm"
-            type="button"
-            :disabled="updateState.checking"
-            title="让酒馆检查本扩展的安装来源有没有新版本"
-            @click="checkUpdateNow"
-          >{{ updateState.checking ? '检查中…' : '检查更新' }}</button>
-        </div>
+        <button
+          v-if="updateState.available"
+          class="bbs-btn bbs-btn-primary bbs-btn-sm"
+          type="button"
+          :disabled="updateState.updating"
+          :title="updateState.latest ? '更新到 v' + updateState.latest : '更新到最新版本'"
+          @click="openUpdateDialog"
+        >{{ updateState.updating ? '更新中…' : '更新' }}</button>
+        <button
+          v-else
+          class="bbs-btn bbs-btn-sm"
+          type="button"
+          :disabled="updateState.checking"
+          @click="checkUpdateNow"
+        >{{ updateState.checking ? '检查中…' : '检查更新' }}</button>
       </template>
     </PageHeader>
 
@@ -95,7 +85,8 @@ function goToSettingsGroup(id: string) {
       <div class="bbs-master" :class="{ 'is-off': !apiSettings.enabled }">
         <div class="bbs-master-text">
           <h3 class="bbs-master-title">{{ apiSettings.enabled ? '棱镜宝书已启用' : '棱镜宝书已停用' }}</h3>
-          <p :id="masterDescId" class="prism-master-description">{{ apiSettings.enabled ? '摘要、总结、隐藏旧楼层和记忆注入均按以下设置进行。' : '不摘要、不注入，不再隐藏新的楼层。已由棱镜宝书隐藏的旧楼层仍保持隐藏，正文模型看不到它们的原文和摘要（当前聊天有这类楼层时，可在下方恢复显示）。已有记忆保留，设置仍可修改。' }}</p>
+          <InfoTip label="总开关" :text="MASTER_TIP" />
+          <span :id="masterDescId" hidden>{{ MASTER_TIP }}</span>
         </div>
         <!-- 总开关：与其他设置项同一种开关；外层 label 提供 44px 点按区域 -->
         <label class="prism-master-control" :title="apiSettings.enabled ? '停用棱镜宝书记忆引擎' : '启用棱镜宝书记忆引擎'">
@@ -115,17 +106,12 @@ function goToSettingsGroup(id: string) {
 
     <div class="prism-settings-layout">
       <nav class="prism-settings-nav" aria-label="设置分组目录">
-        <button v-for="group in SETTINGS_GROUPS" :key="group.id" type="button" :aria-controls="'prism-settings-' + group.id" @click="goToSettingsGroup(group.id)">
-          <Icon :name="group.icon" />
-          <span><strong>{{ group.label }}</strong><small>{{ group.hint }}</small></span>
-          <Icon name="chevron" class="prism-nav-arrow" />
-        </button>
+        <button v-for="group in SETTINGS_GROUPS" :key="group.id" type="button" :aria-controls="'prism-settings-' + group.id" @click="goToSettingsGroup(group.id)">{{ group.label }}</button>
       </nav>
       <div class="bbs-sections">
         <section class="prism-settings-group prism-group-common" aria-labelledby="prism-settings-common">
           <header class="prism-group-head">
             <h2 id="prism-settings-common" tabindex="-1">常用设置</h2>
-            <p>摘要、札记与规划使用的 API，摘要与总结的节奏，以及界面外观。</p>
           </header>
           <div class="prism-group-cards">
             <ApiChannelsCard />
@@ -138,7 +124,6 @@ function goToSettingsGroup(id: string) {
         <section class="prism-settings-group prism-group-memory" aria-labelledby="prism-settings-memory">
           <header class="prism-group-head">
             <h2 id="prism-settings-memory" tabindex="-1">记忆与召回</h2>
-            <p>生成正文时注入的记忆，从旧剧情中检索相关内容的方式，以及上一次召回的过程。</p>
           </header>
           <div class="prism-group-cards">
             <InjectionCard />
@@ -150,7 +135,6 @@ function goToSettingsGroup(id: string) {
         <section class="prism-settings-group prism-group-prompts" aria-labelledby="prism-settings-prompts">
           <header class="prism-group-head">
             <h2 id="prism-settings-prompts" tabindex="-1">提示词</h2>
-            <p>摘要、总结和时间标签使用的提示词，可逐项修改或恢复默认。</p>
           </header>
           <div class="prism-group-cards">
             <PromptsCard />
@@ -160,7 +144,6 @@ function goToSettingsGroup(id: string) {
         <section class="prism-settings-group prism-group-advanced" aria-labelledby="prism-settings-advanced">
           <header class="prism-group-head">
             <h2 id="prism-settings-advanced" tabindex="-1">高级过滤</h2>
-            <p>停用棱镜宝书的角色，以及摘要时跳过的世界书条目和格式标签。</p>
           </header>
           <div class="prism-group-cards">
             <ExcludeCharsCard />
@@ -172,7 +155,6 @@ function goToSettingsGroup(id: string) {
         <section class="prism-settings-group prism-group-data" aria-labelledby="prism-settings-data">
           <header class="prism-group-head">
             <h2 id="prism-settings-data" tabindex="-1">数据与迁移</h2>
-            <p>带记忆创建新对话、从 Horae 迁移、将记忆提供给其他插件，以及导出、导入设置。</p>
           </header>
           <div class="prism-group-cards">
             <CarryoverCard />
@@ -183,213 +165,69 @@ function goToSettingsGroup(id: string) {
         </section>
       </div>
     </div>
+    <!-- 版本、更新线路、原作和密钥提醒：全插件只在这里出现一次 -->
     <footer class="prism-settings-footnote">
-      <p v-if="updateState.line || updateState.sourceUnreachable" class="prism-update-line">
-        <span>{{ lineText }}</span>
-        <button class="bbs-btn bbs-btn-sm" type="button" :disabled="updateState.updating" @click="openSwitchDialog()">{{ switchButton }}</button>
+      <p class="prism-about">
+        <span>v{{ updateState.current || '—' }}<InfoTip label="怎么更新" :text="INTERNAL_UPDATE_NOTICE" /></span>
+        <template v-if="updateState.line || updateState.sourceUnreachable">
+          <span>{{ lineText }}</span>
+          <button class="bbs-btn bbs-btn-sm" type="button" :disabled="updateState.updating" @click="openSwitchDialog()">{{ switchButton }}</button>
+        </template>
+        <span>原作：柏柏（ST-BaiBai-Book）</span>
       </p>
-      <p>{{ INTERNAL_UPDATE_NOTICE }} 原作：柏柏（ST-BaiBai-Book）。</p>
+      <p>{{ API_KEY_STORAGE_NOTE }}</p>
     </footer>
   </section>
 </template>
 
 <style scoped>
-/* 页面级样式：页头、总开关、目录、分组，以及卡片外壳（Collapsible 根节点由子卡片渲染，
-   但作为子组件根节点会带上本页的 data-v 属性，这里的 .prism-settings-card 规则照常生效）。
-   卡片内部的部件见 settings.css 与各卡片自己的样式。 */
+/* 页面级样式：总开关、目录、分组和页脚。卡片内部的部件见 settings.css 与各卡片自己的样式。 */
 
 /* 设置页根节点：容器断点按插件实际可用宽度生效，而非宿主浏览器宽度。 */
-.prism-settings {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  padding-bottom: 24px;
-  color: var(--bbs-ink);
-  container: prism-settings / inline-size;
-}
-.bbs-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 36px;
-  min-width: 0;
-}
+.prism-settings { display: flex; flex-direction: column; min-width: 0; color: var(--bbs-ink); container: prism-settings / inline-size; }
 
-.bbs-ver-row {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-/* 版本仅展示真实版本号，不暗示可点击。 */
-.bbs-ver {
-  display: inline-flex;
-  padding: 7px 10px;
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius-pill);
-  background: var(--bbs-surface-2);
-  color: var(--bbs-ink-soft);
-  font-family: var(--bbs-font-mono);
-  font-size: 11px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
+/* —— 总开关 —— */
+.prism-overview { margin-bottom: 18px; }
+.bbs-master { display: flex; align-items: center; gap: 16px; padding: 8px 16px 8px 20px; border-radius: var(--bbs-radius-lg); background: var(--bbs-surface); }
+.bbs-master-text { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; }
+.bbs-master-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.5; color: var(--bbs-ink); }
+.bbs-master.is-off .bbs-master-title { color: var(--bbs-ink-soft); }
+/* 总开关的点按区域：外层 label 撑到 44px 高 */
+.prism-master-control { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; min-width: 54px; min-height: 44px; cursor: pointer; }
 
-/* —— 总开关主控卡:左缘强调色表示启用,停用时退为中性色 —— */
-.bbs-master {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin: 0;
-  padding: 16px 20px;
-  border: 1px solid var(--bbs-line);
-  border-left: 3px solid var(--bbs-accent);
-  border-radius: 14px;
-  background: var(--bbs-surface);
-}
-.bbs-master.is-off {
-  border-left-color: var(--bbs-line-strong);
-}
-.bbs-master-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.bbs-master-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 650;
-  line-height: 1.5;
-  color: var(--bbs-ink);
-}
-.bbs-master.is-off .bbs-master-title {
-  color: var(--bbs-ink-soft);
-}
-
-/* ================= 棱镜宝书 · 设置工作台 =================
- * 只使用共享语义色；五种主题的 ID、选项与设置值均由原状态源提供。
- */
-.prism-settings :deep(.prism-page-header) {
-  flex-wrap: wrap;
-}
-.prism-overview {
-  margin-bottom: 24px;
-}
-.prism-master-description {
-  color: var(--bbs-ink-soft);
-  margin: 2px 0 0;
-  font-size: 12.5px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-}
-/* 总开关的点按区域：开关本身 38×22，外层 label 撑到 44×44 */
-.prism-master-control {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-  cursor: pointer;
-}
+/* —— 分组目录：只有字，点了跳到那一组 —— */
 .prism-settings-layout { display: grid; gap: 24px; min-width: 0; }
-.prism-settings-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-content: start;
-  align-items: stretch;
-  min-width: 0;
-}
-.prism-settings-nav button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 40px;
-  padding: 8px 12px;
-  border: 1px solid var(--bbs-line);
-  border-radius: var(--bbs-radius-pill);
-  background: var(--bbs-surface);
-  color: var(--bbs-ink-soft);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.prism-settings-nav button:hover {
-  color: var(--bbs-accent);
-  border-color: var(--bbs-accent);
-  background: var(--bbs-accent-soft);
-}
-.prism-settings-nav button > span { min-width: 0; }
-.prism-settings-nav strong { display: block; font-size: 12.5px; font-weight: 600; }
-/* 目录项的说明与箭头当前不显示（窗口最宽 1060px，侧栏目录不会出现）。 */
-.prism-settings-nav small { display: none; font-size: 11px; margin-top: 2px; color: var(--bbs-ink-muted); }
-.prism-nav-arrow { display: none; }
+.prism-settings-nav { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; margin-left: -14px; }
+.prism-settings-nav button { flex: 0 0 auto; min-height: var(--bbs-control-h); padding: 0 14px; border: 0; border-radius: var(--bbs-radius-pill); background: transparent; color: var(--bbs-ink-soft); font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.prism-settings-nav button:hover { background: var(--bbs-tint); color: var(--bbs-ink); }
+
+/* —— 分组：一组卡片共用一个面，卡片之间一条细线 —— */
+.bbs-sections { display: flex; flex-direction: column; gap: 36px; min-width: 0; }
 .prism-settings-group { min-width: 0; }
-.prism-group-head {
-  margin-bottom: 14px;
-  min-width: 0;
-}
-.prism-group-head h2 {
-  color: var(--bbs-ink);
-  font: 600 19px/1.5 var(--bbs-font-reading);
-  letter-spacing: .04em;
-  margin: 0 0 2px;
-  scroll-margin-block-start: 24px;
-}
-.prism-group-head p {
-  color: var(--bbs-ink-muted);
-  font-size: 12.5px;
-  line-height: 1.75;
-  margin: 0;
-}
-.prism-group-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-.prism-settings-card {
-  min-width: 0;
-  border-radius: 16px;
-  box-shadow: var(--bbs-card-shadow, var(--bbs-shadow));
-}
-.prism-settings-card :deep(.bbs-collapsible-head) {
-  min-height: 52px;
-  gap: 12px;
-  padding: 16px 20px;
-  font-size: 14px;
-}
-.prism-settings-card :deep(.bbs-collapsible-title) { min-width: 0; overflow-wrap: anywhere; }
-.prism-settings-card :deep(.bbs-collapsible-body) { padding: 20px; }
-.prism-settings-card :deep(.bbs-collapsible) { box-shadow: none; }
-.prism-settings-card.is-open,
-.prism-settings-card :deep(.bbs-collapsible.is-open) { overflow: visible; }
+.prism-group-head { min-width: 0; margin-bottom: 10px; }
+.prism-group-head h2 { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.5; color: var(--bbs-ink); scroll-margin-block-start: 8px; }
+.prism-group-head h2:focus-visible { outline: 2px solid var(--bbs-accent); outline-offset: 3px; border-radius: 4px; }
+.prism-group-cards { border-radius: var(--bbs-radius-lg); background: var(--bbs-surface); }
+.prism-group-cards > * + * { border-top: .5px solid var(--bbs-line); }
+/* 展开的内容里有贴边的焦点环和下拉，不裁切；收着时整块不参与绘制 */
 .prism-settings :deep(.bbs-collapsible.is-open > .bbs-collapsible-outer > .bbs-collapsible-inner) { overflow: visible; }
-.prism-settings :deep(.bbs-collapsible:not(.is-open) > .bbs-collapsible-outer) {
-  visibility: hidden;
-}
-/* 卡片里的说明文字与输入框（由子卡片渲染）：用 :deep 下探到整页。 */
-.prism-settings :deep(.bbs-field-hint) { font-size: 12.5px; line-height: 1.8; overflow-wrap: anywhere; }
+.prism-settings :deep(.bbs-collapsible:not(.is-open) > .bbs-collapsible-outer) { visibility: hidden; }
+
+/* 卡片里的状态文字与输入框（由子卡片渲染）：用 :deep 下探到整页。 */
 .prism-settings :deep(.bbs-input) { min-width: 0; max-width: 100%; }
-.prism-settings-footnote { color: var(--bbs-ink-muted); font-size: 11px; line-height: 1.8; border-top: 1px solid var(--bbs-line); padding-top: 18px; margin: 28px 0 0; }
+
+/* —— 页脚：版本、更新线路和原作一行，放不下时换行；其下密钥提醒 —— */
+.prism-settings-footnote { margin: 36px 0 0; padding-top: 18px; border-top: .5px solid var(--bbs-line-strong); font-size: 12.5px; line-height: 1.8; color: var(--bbs-ink-muted); }
 .prism-settings-footnote p { margin: 0; }
-/* 更新线路：说明和「改用…」按钮一行，放不下时按钮换到下一行 */
-.prism-settings-footnote .prism-update-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; font-size: 12px; color: var(--bbs-ink-soft); }
-.prism-settings :is(button, input, select, textarea):focus-visible,
-.prism-group-head h2:focus-visible {
-  outline: 2px solid var(--bbs-accent);
-  outline-offset: 3px;
-}
+.prism-settings-footnote .prism-about { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 8px; font-size: 13px; color: var(--bbs-ink-soft); }
+
 @container prism-settings (max-width: 520px) {
-  .prism-overview { margin-bottom: 20px; }
-  .bbs-master { padding: 14px 16px; gap: 12px; }
-  .bbs-master-title { font-size: 15px; }
-  .prism-settings-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .prism-settings-nav button { padding: 8px 10px; }
-  .prism-group-head h2 { font-size: 17px; }
-  .prism-settings-card :deep(.bbs-collapsible-head) { padding: 14px; }
-  .prism-settings-card :deep(.bbs-collapsible-body) { padding: 14px; }
+  .bbs-master { gap: 12px; padding: 6px 12px 6px 16px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .prism-settings *, .prism-settings :deep(*) { transition: none !important; }
+@media (max-width: 640px) {
+  /* 目录放不下时横向滑动 */
+  .prism-settings-nav { flex-wrap: nowrap; margin: 0 calc(var(--bbs-page-pad) * -1); padding: 0 calc(var(--bbs-page-pad) - 12px); overflow-x: auto; scrollbar-width: none; }
+  .prism-settings-nav::-webkit-scrollbar { display: none; }
+  .prism-settings-nav button { padding: 0 12px; font-size: 14px; }
 }
 </style>

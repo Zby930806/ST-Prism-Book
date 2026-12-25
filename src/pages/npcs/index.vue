@@ -9,6 +9,7 @@
  */
 import EmptyState from '@/components/EmptyState.vue';
 import Icon from '@/components/Icon.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import ModalShell from '@/components/ModalShell.vue';
 import PageHeader from '@/components/PageHeader.vue';
 import { affinityLevelFromInput } from '@/memory/npcRelations';
@@ -27,6 +28,7 @@ import {
 import { derivedMeta, memory, memoryWriteIssue } from '@/memory/store';
 import type { MemKnowledge, MemNpc } from '@/memory/types';
 import { getContext } from '@/st/context';
+import { openBook } from '@/state/ui';
 import { toast } from '@/st/toast';
 import { computed, nextTick, ref } from 'vue';
 import LifeDetailsSection from './LifeDetailsSection.vue';
@@ -41,7 +43,7 @@ import NpcTierHead from './NpcTierHead.vue';
 import ProtagonistCard from './ProtagonistCard.vue';
 import SecretsSection from './SecretsSection.vue';
 import { emptyNpcDraft, labelSnippet, type NpcDraft } from './npcView';
-import { blockLocalNote } from './sendScope';
+import { blockLocalNote, blockSent } from './sendScope';
 
 // 角色是从叶子摘要重放出的派生数据,手动操作单独保存在「最新一条有效叶子」上;无有效叶子时无处挂载。
 const hasLeaf = computed(() => derivedMeta.hasLeaf);
@@ -51,9 +53,9 @@ const protagonistName = computed(() => {
 });
 const openSecretCount = computed(() => memory.secrets.filter(s => s.status === 'open').length);
 // 主要角色与 NPC 是否随正文发送:看「仅注入剧情摘要」和注入设置里的「NPC 名册」「场景信息」(见 sendScope.ts)
-const rosterNote = computed(() => blockLocalNote('npcs'));
-const rosterLocal = computed(() => !!rosterNote.value);
-const ABSENT_HINT = '有名字的每人发送一行简要信息：最近正文提到名字的一律发送，其余按最近出场补足到 24 位；最后确认在主角所在处或附近的单独列出，未具名的也发送';
+const rosterSent = computed(() => blockSent('npcs'));
+const rosterWarning = computed(() => blockLocalNote('npcs'));
+const ABSENT_TIP = '有名字的每人发送一行：最近正文提到的一律发送，其余按最近出场补足到 24 位。最后确认在主角附近的单独列出，没有名字的也发送。';
 
 // 触屏判定:跳过弹窗自动聚焦(移动端自动聚焦会弹输入法挡界面),与场景/摘要页一致。
 const isTouch = typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches;
@@ -193,9 +195,9 @@ const composerOpen = ref(false);
 const composerDialog = ref<InstanceType<typeof NpcFormDialog> | null>(null);
 const draft = ref<NpcDraft>(emptyNpcDraft(memory.state.location || ''));
 
-function openComposer() {
+function openComposer(important = false) {
   if (!hasLeaf.value) return;
-  draft.value = emptyNpcDraft(memory.state.location || '');
+  draft.value = { ...emptyNpcDraft(memory.state.location || ''), important };
   composerOpen.value = true;
   if (!isTouch) void nextTick(() => composerDialog.value?.focusName());
 }
@@ -303,11 +305,8 @@ const knowledgeBy = computed(() => {
   }
   return map;
 });
-const knowledgeWarning = computed(() => {
-  if (!knowledgeOn.value) return '注入设置中已关闭：不再记录，也不发送给正文模型';
-  return apiSettings.summaryOnlyMode ? '仅供棱镜宝书记录，不发送给主对话 AI' : undefined;
-});
-const KNOWLEDGE_NOTE = `作为主要角色或在场时随正文发送，每人最多 ${KNOWLEDGE_INJECT_CAP} 条（取最近的）。`;
+const knowledgeWarning = computed(() => (knowledgeOn.value ? undefined : '已关闭记录'));
+const KNOWLEDGE_TIP = `该角色知道或以为的主角的事；没有记下的私事按不知道处理。作为主要角色或在场时随正文发送，每人最多 ${KNOWLEDGE_INJECT_CAP} 条（取最近的）。`;
 /** 一张角色卡上了解清单的参数;功能关闭且没有记录时不显示这一块。 */
 function knowledgeBind(n: MemNpc) {
   const list = knowledgeBy.value.get(n.name.trim().toLowerCase()) ?? [];
@@ -316,7 +315,7 @@ function knowledgeBind(n: MemNpc) {
     userName: protagonistName.value,
     canEditKnowledge: hasLeaf.value,
     knowledgeWarning: knowledgeWarning.value,
-    knowledgeNote: knowledgeWarning.value ? undefined : KNOWLEDGE_NOTE,
+    knowledgeTip: KNOWLEDGE_TIP,
   };
 }
 
@@ -343,15 +342,15 @@ function confirmRemoveKnowledge() {
 
 <template>
   <section class="bbs-page bbs-ledger">
-    <PageHeader icon="npcs" title="角色" description="主角、主要角色和 NPC 的身份、外貌与近况，以及生活档案和信息差。">
+    <PageHeader title="角色" tip="摘要时自动记录登场的角色，也可以手动添加和修改。手动改动单独保存，重新摘要或重抽后仍然保留。">
       <template #actions>
         <button class="bbs-btn" type="button" :disabled="!hasLeaf || npcRefileState.running"
           :title="hasLeaf ? '按原文补齐漏记的角色，并重新整理全部角色的档案' : '需先有摘要才能重新建档'" @click="openRefile"><Icon name="refresh" />角色重新建档…</button>
         <button class="bbs-btn bbs-btn-primary" type="button" :disabled="!hasLeaf"
-          :title="hasLeaf ? '手动添加角色' : '需先有摘要才能手动添加'" @click="openComposer"><Icon name="plus" />添加角色</button>
+          :title="hasLeaf ? '手动添加角色' : '需先有摘要才能手动添加'" @click="openComposer()"><Icon name="plus" />添加角色</button>
       </template>
     </PageHeader>
-    <SummaryOnlyNotice subject="主角档案、角色名册与角色状态" />
+    <SummaryOnlyNotice />
     <StatRow
       label="人物档案概览"
       :items="[
@@ -361,7 +360,6 @@ function confirmRemoveKnowledge() {
         { value: openSecretCount, label: '条信息差' },
         ...(knowledgeOn || memory.knowledge.length ? [{ value: memory.knowledge.length, label: '条了解记录' }] : []),
       ]"
-      :note="hasLeaf ? undefined : '生成摘要后可手动补录'"
     />
     <NpcRefilePanel :record="refileRecord" @continue="openRefile" @review="refileReviewOpen = true" @discard="refileDiscarding = true" />
 
@@ -370,21 +368,23 @@ function confirmRemoveKnowledge() {
 
     <!-- 二、主要角色:不论在场与否都单列,档案与当前状态随正文发送 -->
     <section class="bbs-npc-tier" aria-labelledby="bbs-tier-main">
-      <NpcTierHead title="主要角色" heading-id="bbs-tier-main" :meta="mains.length ? `${mains.length} 位` : undefined" :local-only="rosterLocal"
-        :hint="rosterNote ? `除主角外的主要登场角色；${rosterNote}。` : '除主角外的主要登场角色，档案与当前状态随正文发送。'" />
+      <NpcTierHead title="主要角色" heading-id="bbs-tier-main" :meta="mains.length ? `${mains.length} 位` : undefined" :warning="rosterWarning"
+        :tip="rosterSent ? '除主角外的主要登场角色，不论是否在场，档案与当前状态都随正文发送。' : '除主角外的主要登场角色。'" />
       <div v-if="mains.length" class="bbs-npc-list">
         <NpcCard v-for="n in mains" :key="n.id" :npc="n" tier="main" :can-enrich="hasLeaf"
           :enriching="npcEnrichState.running === n.name" :enrich-busy="!!npcEnrichState.running" v-bind="knowledgeBind(n)"
           @toggle-important="toggleImportant(n)" @edit="openEdit(n)" @remove="askRemove(n)" @enrich="startEnrich(n)"
           @knowledge-add="openKnowledge(n)" @knowledge-edit="k => openKnowledge(n, k)" @knowledge-remove="k => removingKnowledge = k" />
       </div>
-      <EmptyState v-else compact icon="star" title="暂无主要角色" text="同伴、反复出场或推动主线的人物会被标为主要角色，也可在 NPC 卡片上点星标设定。" />
+      <EmptyState v-else compact title="暂无主要角色">
+        <button v-if="hasLeaf" class="bbs-btn bbs-btn-sm" type="button" @click="openComposer(true)"><Icon name="plus" />添加主要角色</button>
+      </EmptyState>
     </section>
 
     <!-- 三、NPC:其余登场的人,按在场、同区域、不在场分组 -->
     <section class="bbs-npc-tier" aria-labelledby="bbs-tier-npc">
       <NpcTierHead title="NPC" heading-id="bbs-tier-npc" :meta="npcCount ? `显示 ${visibleNpcCount} / ${npcCount} 位` : undefined"
-        hint="其余登场的人；没有名字的以职业加字母记录，如「酒保A」。" />
+        :warning="rosterWarning" tip="其余登场的人。没有名字的以职业加字母记录，如「酒保A」。" />
       <div v-if="npcCount" class="bbs-filterbar">
         <label class="bbs-search"><Icon name="search" /><input v-model="npcQuery" class="bbs-input" type="search" aria-label="搜索 NPC" placeholder="搜索姓名、身份、外貌或状态" /></label>
         <div class="bbs-filter-tabs" role="group" aria-label="按在场分组筛选 NPC">
@@ -395,8 +395,7 @@ function confirmRemoveKnowledge() {
       <div v-if="visibleNpcCount" class="bbs-npc-groups">
         <!-- 在场:随行 / 所在当前场景。全量信息发给 AI,这里也全量展示 -->
         <div v-if="visibleGroups.present.length" class="bbs-npc-group">
-          <NpcSectionHead tag="在场" tag-tone="present" :local-only="rosterLocal"
-            :hint="rosterNote ?? '完整信息随剧情发送'" />
+          <NpcSectionHead tag="在场" :tip="rosterSent ? '完整信息随正文发送。' : undefined" />
           <div class="bbs-npc-list">
             <NpcCard v-for="n in visibleGroups.present" :key="n.id" :npc="n" tier="present" :can-enrich="hasLeaf"
               :enriching="npcEnrichState.running === n.name" :enrich-busy="!!npcEnrichState.running" v-bind="knowledgeBind(n)"
@@ -407,8 +406,7 @@ function confirmRemoveKnowledge() {
 
         <!-- 同区域:在附近但未必照面。发名字、身份、性格、位置和身体状态给 AI -->
         <div v-if="visibleGroups.nearby.length" class="bbs-npc-group">
-          <NpcSectionHead tag="同区域" tag-tone="nearby" :local-only="rosterLocal"
-            :hint="rosterNote ?? '位于附近，发送名字、身份、性格、位置和身体状态'" />
+          <NpcSectionHead tag="同区域" :tip="rosterSent ? '在附近但未必照面，发送名字、身份、性格、位置和身体状态。' : undefined" />
           <div class="bbs-npc-list">
             <NpcCard v-for="n in visibleGroups.nearby" :key="n.id" :npc="n" tier="nearby" :can-enrich="hasLeaf"
               :enriching="npcEnrichState.running === n.name" :enrich-busy="!!npcEnrichState.running" v-bind="knowledgeBind(n)"
@@ -419,8 +417,7 @@ function confirmRemoveKnowledge() {
 
         <!-- 不在场:有名字的按最近出场发前 24 位,最后确认在附近的单列;这里压暗显示 -->
         <div v-if="visibleGroups.absent.length" class="bbs-npc-group">
-          <NpcSectionHead tag="不在场 / 位置未确认" :local-only="rosterLocal"
-            :hint="rosterNote ?? ABSENT_HINT" />
+          <NpcSectionHead tag="不在场 / 位置未确认" :tip="rosterSent ? ABSENT_TIP : undefined" />
           <div class="bbs-npc-list">
             <NpcCard v-for="n in visibleGroups.absent" :key="n.id" :npc="n" tier="absent" :can-enrich="hasLeaf"
               :enriching="npcEnrichState.running === n.name" :enrich-busy="!!npcEnrichState.running" v-bind="knowledgeBind(n)"
@@ -429,11 +426,12 @@ function confirmRemoveKnowledge() {
           </div>
         </div>
       </div>
-      <EmptyState v-else-if="npcCount" icon="search" title="没有匹配的 NPC" text="请调整关键词或分组；主角与主要角色不受筛选影响。">
+      <EmptyState v-else-if="npcCount" title="没有匹配的 NPC">
         <button class="bbs-btn" type="button" @click="npcQuery = ''; npcFilter = 'all'">查看全部 NPC</button>
       </EmptyState>
-      <EmptyState v-else compact icon="npcs" title="暂无 NPC" :text="'登场并说话、行动或被具体描写的人会在摘要时记入这里。' + (hasLeaf ? '也可手动添加。' : '生成第一条摘要后可手动添加。')">
-        <button v-if="hasLeaf" class="bbs-btn bbs-btn-sm" type="button" @click="openComposer"><Icon name="plus" />添加角色</button>
+      <EmptyState v-else compact title="暂无 NPC">
+        <button v-if="hasLeaf" class="bbs-btn bbs-btn-sm" type="button" @click="openComposer()"><Icon name="plus" />添加角色</button>
+        <button v-else class="bbs-btn bbs-btn-sm" type="button" @click="openBook('summary')">前往摘要页</button>
       </EmptyState>
     </section>
 
@@ -461,7 +459,7 @@ function confirmRemoveKnowledge() {
       @confirm="confirmDiscardRefile"
       @cancel="refileDiscarding = false"
     >
-      放弃这次重新建档的结果？已找到的新角色和档案改动都不会写入。
+      已找到的新角色和档案改动都不会写入。
     </ConfirmDialog>
 
     <ConfirmDialog
@@ -474,7 +472,7 @@ function confirmRemoveKnowledge() {
       @confirm="confirmRemove"
       @cancel="removing = null"
     >
-      删除「{{ removing?.name }}」？这项修改单独保存，重新摘要或重抽后仍然保留。
+      删除「{{ removing?.name }}」？重新摘要后也不会恢复。
     </ConfirmDialog>
 
     <ModalShell :open="!!knowledgeEditing"
@@ -482,8 +480,8 @@ function confirmRemoveKnowledge() {
       @close="knowledgeEditing = null">
       <template v-if="knowledgeEditing">
         <label class="bbs-modal-field">
-          <span class="bbs-modal-label">该角色知道或以为的一件事，可在句首写明把握程度（认定、怀疑、听说、自称）；也可记录该角色不知道的事</span>
-          <textarea v-model="knowledgeEditing.text" v-autosize class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1"
+          <span class="bbs-modal-label">内容<InfoTip label="内容" text="该角色知道或以为的一件事，可以在句首写明把握程度（认定、怀疑、听说、自称）；也可以写该角色不知道的事。" /></span>
+          <textarea v-model="knowledgeEditing.text" v-autosize aria-label="内容" class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1"
             :placeholder="`如：认定${protagonistName}是行商；不知道${protagonistName}的真实身份`"></textarea>
         </label>
       </template>
@@ -503,22 +501,21 @@ function confirmRemoveKnowledge() {
       @confirm="confirmRemoveKnowledge"
       @cancel="removingKnowledge = null"
     >
-      删除「{{ removingKnowledge ? labelSnippet(removingKnowledge.text, 24) : '' }}」？这项修改单独保存，重新摘要或重抽后仍然保留。
+      删除「{{ removingKnowledge ? labelSnippet(removingKnowledge.text, 24) : '' }}」？重新摘要后也不会恢复。
     </ConfirmDialog>
   </section>
 </template>
 
 <style scoped>
-
 /* 页面外壳（统计行、搜索、筛选、图标按钮、空状态）在 base.css 的 .bbs-ledger 中统一定义。
-   角色卡、区块标题行、折叠区块、条目行的样式在各自组件里。 */
+   角色条目、区块标题行、折叠区块、条目行的样式在各自组件里。 */
 
-/* 主角、主要角色、NPC 三块各自成段,块间距大于块内分组间距。 */
-.bbs-npc-tier { display: flex; flex-direction: column; gap: 14px; min-width: 0; margin-bottom: 30px; }
-.bbs-npc-tier .bbs-filterbar { margin: 0; }
+/* 主角、主要角色、NPC 三块各自成段，块间距大于块内分组间距。 */
+.bbs-npc-tier { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin-bottom: 40px; }
+.bbs-npc-tier .bbs-filterbar { margin: 0 0 8px; }
 .bbs-npc-tier .bbs-filter-tabs { flex-basis: 100%; }
-.bbs-npc-groups { display: flex; flex-direction: column; gap: 28px; }
-.bbs-npc-group { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.bbs-npc-after-roster { display: flex; flex-direction: column; margin-top: 6px; padding-top: 20px; border-top: 1px solid var(--bbs-line); }
-.bbs-npc-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.bbs-npc-groups { display: flex; flex-direction: column; gap: 22px; }
+.bbs-npc-group { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.bbs-npc-after-roster { display: flex; flex-direction: column; gap: 26px; }
+.bbs-npc-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0 48px; }
 </style>

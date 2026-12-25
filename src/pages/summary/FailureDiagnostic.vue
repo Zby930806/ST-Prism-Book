@@ -60,19 +60,19 @@ onUnmounted(() => clearTimeout(copiedTimer));
     </div>
     <pre v-if="!manual" class="bbs-diagnostic-text">{{ text }}</pre>
     <template v-else>
-      <span class="bbs-diagnostic-hint" role="status">浏览器不允许自动复制，下面的文字已全部选中，请手动复制（手机上长按后选「复制」）。</span>
+      <span class="bbs-diagnostic-hint" role="status">浏览器不允许自动复制，文字已全部选中，请手动复制（手机上长按）。</span>
       <textarea ref="area" class="bbs-diagnostic-text bbs-diagnostic-area" readonly :rows="rows" :value="text" aria-label="诊断信息" @focus="selectAll" @click="selectAll" />
     </template>
   </div>
 </template>
 
 <style scoped>
-.bbs-diagnostic { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--bbs-surface-2); color: var(--bbs-ink-soft); }
-.bbs-diagnostic-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
-.bbs-diagnostic-label { font-size: 12px; color: var(--bbs-ink-muted); }
+.bbs-diagnostic { margin-top: 10px; padding: 10px 14px; border-radius: 12px; background: var(--bbs-tint); color: var(--bbs-ink-soft); }
+.bbs-diagnostic-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.bbs-diagnostic-label { font-size: 13px; color: var(--bbs-ink-muted); }
 .bbs-diagnostic-copy { flex: none; }
 .bbs-diagnostic-text { display: block; margin: 6px 0 0; font: 12px/1.7 var(--bbs-font-mono); color: var(--bbs-ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 pre.bbs-diagnostic-text { max-height: 24em; overflow-y: auto; overscroll-behavior: contain; }
-.bbs-diagnostic-area { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--bbs-line); border-radius: 6px; background: var(--bbs-surface); resize: none; }
-.bbs-diagnostic-hint { display: block; margin-top: 6px; font-size: 12px; color: var(--bbs-ink-soft); }
+.bbs-diagnostic-area { width: 100%; padding: 8px 10px; border: .5px solid var(--bbs-line-strong); border-radius: 10px; background: var(--bbs-surface); resize: none; }
+.bbs-diagnostic-hint { display: block; margin-top: 6px; font-size: 13px; color: var(--bbs-ink-soft); }
 </style>

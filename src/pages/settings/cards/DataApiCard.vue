@@ -3,6 +3,7 @@
 import Collapsible from '@/components/Collapsible.vue';
 import Icon from '@/components/Icon.vue';
 import IconButton from '@/components/IconButton.vue';
+import InfoTip from '@/components/InfoTip.vue';
 import { onTauriTavern, TT_EXPORT_HINT } from '@/api/tauriTavern';
 import { toast } from '@/st/toast';
 import { versionedAssetUrl } from '@/version';
@@ -11,7 +12,7 @@ const DATA_MACROS = [
   {
     token: '{{bbsInjectedHistory}}',
     title: '正常注入历史',
-    desc: '与正文注入选用相同的摘要和总结，不含仍以全文发送的楼层的摘要；不受记忆注入预算影响，填写了预算时可能多于实际注入的内容。',
+    desc: '与正文注入选用相同的摘要和总结，不含仍以全文发送的楼层；不受记忆注入预算影响。',
   },
   {
     token: '{{bbsHistory}}',
@@ -21,7 +22,7 @@ const DATA_MACROS = [
   {
     token: '{{bbsVars}}',
     title: '全部变量',
-    desc: '当前自定义变量树，紧凑 JSON 格式。',
+    desc: '当前的自定义变量，紧凑 JSON 格式。',
   },
   {
     token: '{{bbsVar::路径}}',
@@ -52,29 +53,24 @@ function exportPublicApiDocument() {
 
 <template>
   <Collapsible class="prism-settings-card" title="获取数据" :open="false">
-    <p class="bbs-field-hint bbs-data-intro">
-      以下宏可用于提示词、变量说明和其他支持酒馆宏的位置。完整的接口、命令和返回结构可导出为文档，供插件作者参考。
-    </p>
-
+    <div class="bbs-field-head">
+      <span class="bbs-field-label">宏<InfoTip label="宏" text="可用于提示词、变量说明和其他支持酒馆宏的位置。" /></span>
+    </div>
     <div class="bbs-data-macros">
       <div v-for="macro in DATA_MACROS" :key="macro.token" class="bbs-data-macro">
         <div class="bbs-data-macro-main">
           <div class="bbs-data-macro-head">
-            <span class="bbs-data-macro-title">{{ macro.title }}</span>
+            <span class="bbs-data-macro-title">{{ macro.title }}<InfoTip :label="macro.title" :text="macro.desc" /></span>
             <code class="bbs-data-token">{{ macro.token }}</code>
           </div>
-          <p class="bbs-data-desc">{{ macro.desc }}</p>
         </div>
         <IconButton icon="copy" class="bbs-data-copy" :label="`复制 ${macro.token}`" @click="copyDataMacro(macro.token)" />
       </div>
     </div>
 
     <div class="bbs-data-export">
-      <div class="bbs-data-export-text">
-        <span class="bbs-field-label">公共接口文档</span>
-        <p class="bbs-data-desc">下载 PUBLIC_API.md，包含 JavaScript API、斜杠命令、宏、返回结构和示例。</p>
-      </div>
-      <button class="bbs-btn bbs-btn-primary" type="button" @click="exportPublicApiDocument">
+      <span class="bbs-field-label">公共接口文档<InfoTip label="公共接口文档" text="供插件作者参考：JavaScript API、斜杠命令、宏、返回结构和示例，文件名 PUBLIC_API.md。" /></span>
+      <button class="bbs-btn" type="button" @click="exportPublicApiDocument">
         <Icon name="download" />
         导出文档
       </button>
@@ -84,69 +80,15 @@ function exportPublicApiDocument() {
 
 <style scoped>
 /* 获取数据:宏速查列表 + 文档导出 */
-.bbs-data-intro {
-  margin-bottom: 10px;
-}
-.bbs-data-macros {
-  border-top: 1px solid var(--bbs-line);
-}
-.bbs-data-macro {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--bbs-line);
-}
-.bbs-data-macro-main {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.bbs-data-macro-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.bbs-data-macro-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--bbs-ink);
-}
-.bbs-data-token {
-  max-width: 100%;
-  color: var(--bbs-accent);
-  font-family: var(--bbs-font-mono);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.bbs-data-desc {
-  margin: 4px 0 0;
-  color: var(--bbs-ink-muted);
-  font-size: 12px;
-  line-height: 1.55;
-}
-.bbs-data-copy {
-  flex: 0 0 auto;
-}
-.bbs-data-export {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding-top: 16px;
-}
-.bbs-data-export-text {
-  flex: 1 1 auto;
-  min-width: 0;
-}
+.bbs-data-macro { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: .5px solid var(--bbs-line); }
+.bbs-data-macro:first-child { padding-top: 4px; }
+.bbs-data-macro-main { flex: 1 1 auto; min-width: 0; }
+.bbs-data-macro-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.bbs-data-macro-title { font-size: 14px; color: var(--bbs-ink); }
+.bbs-data-token { max-width: 100%; font: 13px/1.6 var(--bbs-font-mono); color: var(--bbs-accent); overflow-wrap: anywhere; }
+.bbs-data-copy { flex: 0 0 auto; }
+.bbs-data-export { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 16px; }
 @media (max-width: 640px) {
-  .bbs-data-export {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .bbs-data-export .bbs-btn {
-    justify-content: center;
-    width: 100%;
-  }
+  .bbs-data-export { flex-direction: column; align-items: stretch; }
 }
 </style>

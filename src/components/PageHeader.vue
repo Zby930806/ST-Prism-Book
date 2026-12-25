@@ -1,40 +1,28 @@
 <script setup lang="ts">
-import Icon from './Icon.vue';
-defineProps<{ title: string; description?: string; icon?: string; eyebrow?: string }>();
+/** 各页页头：标题落在题头的景上，说明收在旁边的 ⓘ 里，操作放右侧。 */
+import InfoTip from './InfoTip.vue';
+defineProps<{ title: string; tip?: string }>();
 </script>
 <template>
   <header class="prism-page-header">
     <div class="prism-page-heading">
-      <p v-if="eyebrow" class="prism-eyebrow">{{ eyebrow }}</p>
-      <h1 class="prism-page-title"><Icon v-if="icon" :name="icon" class="prism-page-icon" />{{ title }}</h1>
-      <p v-if="description" class="prism-page-description">{{ description }}</p>
+      <h1 class="prism-page-title">{{ title }}</h1>
+      <InfoTip v-if="tip" :label="title" :text="tip" />
     </div>
     <div v-if="$slots.actions" class="prism-page-actions"><slot name="actions" /></div>
   </header>
 </template>
 <style scoped>
-.prism-page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin: 0 0 22px; min-width: 0; }
-.prism-page-heading { min-width: 0; }
-.prism-eyebrow { margin: 0 0 6px; font: 600 11px/1.4 var(--bbs-font-sans); letter-spacing: .12em; color: var(--bbs-ink-muted); }
-.prism-page-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0;
-  font-family: var(--bbs-font-reading);
-  font-size: 26px;
-  line-height: 1.35;
-  font-weight: 650;
-  letter-spacing: .04em;
-  color: var(--bbs-ink);
-}
-.prism-page-icon { flex: 0 0 auto; font-size: 22px; color: var(--bbs-accent); }
-.prism-page-description { margin: 6px 0 0; max-width: 60ch; font-size: 13px; line-height: 1.75; color: var(--bbs-ink-soft); overflow-wrap: anywhere; }
-.prism-page-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; max-width: 50%; padding-top: 4px; }
+.prism-page-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; min-width: 0; min-height: calc(var(--bbs-head-h, 64px) + 112px); margin: 0 0 26px; padding-top: calc(var(--bbs-head-h, 64px) + 20px); }
+.prism-page-heading { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.prism-page-title { margin: 0; font-size: var(--bbs-fs-page); font-weight: 700; line-height: 1.2; letter-spacing: .01em; color: var(--bbs-title); text-shadow: var(--bbs-title-shadow); }
+.prism-page-heading :deep(.bbs-tip) { color: var(--bbs-title-soft); }
+.prism-page-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex-shrink: 0; max-width: 60%; }
+/* 景上的次要按钮用磨砂的底色，浅底按钮在壁纸上看不清 */
+.prism-page-actions :deep(:is(.bbs-btn:not(.bbs-btn-primary), .bbs-btn:disabled)) { background: var(--bbs-glass); color: var(--bbs-glass-ink); box-shadow: var(--bbs-glass-edge); }
+.prism-page-actions :deep(.bbs-btn:not(.bbs-btn-primary):hover) { background: var(--bbs-glass-on); }
 @media (max-width: 640px) {
-  .prism-page-header { flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
-  .prism-page-title { font-size: 23px; }
-  .prism-page-icon { font-size: 20px; }
-  .prism-page-actions { max-width: 100%; justify-content: flex-start; padding-top: 0; }
+  .prism-page-header { flex-wrap: wrap; gap: 10px 12px; min-height: calc(var(--bbs-head-h, 64px) + 106px); margin-bottom: 18px; padding-top: calc(var(--bbs-head-h, 64px) + 16px); }
+  .prism-page-actions { max-width: 100%; justify-content: flex-start; }
 }
 </style>

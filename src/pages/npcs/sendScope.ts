@@ -5,7 +5,7 @@
  * - 主要角色和 NPC 看「NPC 名册」，且名册依赖「场景信息」判断在场；
  * - 信息差依赖名册，还要开启「信息差」；
  * - 生活档案看「生活档案」。
- * 只决定界面上的说明，不改记录：不发送时照常记录、照常在棱镜宝书里显示。
+ * 只决定界面上的标记，不改记录：不发送时照常记录、照常在棱镜宝书里显示。
  */
 import { apiSettings } from '@/api/settings';
 
@@ -23,8 +23,7 @@ export function blockSent(block: SendBlock): boolean {
   }
 }
 
-/** 区块不发送时的说明（警告色显示）；发送时返回 undefined。 */
+/** 注入设置里关掉了这个区块时的标记（警告色）。开启「仅注入剧情摘要」时页面顶部已有说明，各区块不再重复。 */
 export function blockLocalNote(block: SendBlock): string | undefined {
-  if (blockSent(block)) return undefined;
-  return apiSettings.summaryOnlyMode ? '仅供棱镜宝书记录，不发送给主对话 AI' : '注入设置中已关闭，不发送给正文模型';
+  return blockSent(block) || apiSettings.summaryOnlyMode ? undefined : '未注入正文';
 }

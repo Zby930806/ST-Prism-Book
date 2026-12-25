@@ -28,11 +28,16 @@ import * as view from './view';
 // 摘要页的全部重新摘要界面：入口、确认框、未完成提示和进度。挂载真实 SFC（内存宿主，无浏览器）；
 // 模型回复为预设内容，只验证界面显示和流程。
 const empty = { default: defineComponent({ render: () => null }) };
+// ⓘ 里的说明默认不显示：渲染成 tip-stub，textOf 不计入，用 tipsOf 单独取
+const InfoTip = defineComponent({
+  props: { label: String, text: String },
+  setup: (props, { slots }) => () => h('span', { class: 'tip-stub' }, slots.default?.() ?? props.text),
+});
 const ModalShell = defineComponent({
-  props: { open: Boolean, title: String },
+  props: { open: Boolean, title: String, tip: String },
   emits: ['close'],
   setup(props, { slots }) {
-    return () => (props.open ? h('div', { class: 'modal-stub' }, [h('h2', props.title), slots.default?.(), h('footer', slots.footer?.())]) : null);
+    return () => (props.open ? h('div', { class: 'modal-stub' }, [h('h2', props.title), h(InfoTip, { text: props.tip }), slots.default?.(), h('footer', slots.footer?.())]) : null);
   },
 });
 const ConfirmDialog = defineComponent({
@@ -49,7 +54,7 @@ const dependencies: Record<string, unknown> = {
   '@/api/settings': settings, '@/memory/apply': apply, '@/memory/inject': injection, '@/memory/timeTag': timeTag, './labels': labels,
   '@/components/SegmentedControl.vue': empty,
   './pageCtx': pageCtx, './spectrum': spectrum, './view': view,
-  '@/components/Icon.vue': empty, './FloorSpectrum.vue': empty, './SummaryPager.vue': empty,
+  '@/components/Icon.vue': empty, '@/components/InfoTip.vue': { default: InfoTip }, './LightBand.vue': empty, './SummaryPager.vue': empty,
   '@/components/ModalShell.vue': { default: ModalShell }, '@/components/ConfirmDialog.vue': { default: ConfirmDialog },
 };
 // Node 模式的 Vite 默认编译 SSR；这里直接编译客户端 SFC，避免改变项目测试配置。
@@ -112,7 +117,9 @@ function mountPage() {
   app.mount(root);
 }
 const all = (target: HostNode): HostNode[] => [target, ...target.children.flatMap(all)];
-const textOf = (target: HostNode): string => (target.type === '#comment' ? '' : target.text + target.children.map(textOf).join(''));
+const rawText = (target: HostNode): string => (target.type === '#comment' ? '' : target.text + target.children.map(rawText).join(''));
+const textOf = (target: HostNode): string => (target.type === '#comment' || target.props.class === 'tip-stub' ? '' : target.text + target.children.map(textOf).join(''));
+const tipsOf = (target: HostNode): string => all(target).filter(n => n.props.class === 'tip-stub').map(rawText).join('\n');
 const byClass = (name: string) => all(root).find(n => String(n.props.class ?? '').split(' ').includes(name));
 const entry = () => byClass('bbs-rebuild-btn')!;
 const notice = () => byClass('bbs-rebuild-notice');
@@ -192,9 +199,13 @@ describe('全部重新摘要的界面', () => {
     expect(notice()).toBeUndefined();
     await click(entry());
     const text = textOf(dialog()!);
-    expect(text).toContain('按楼层顺序重新摘要 #1–#7 的 4 层 AI 回复（其中 1 层还没有摘要），每层请求一次 AI，共 4 次摘要请求；失败重试和合并总结另外产生请求');
+    expect(text).toContain('按楼层顺序重新摘要 #1–#7 的 4 层 AI 回复（其中 1 层还没有摘要），共 4 次摘要请求，失败重试和合并总结另计。');
     expect(text).not.toContain('上次的全部重新摘要');
     expect(text).toContain('开始前请先用酒馆的「管理聊天文件」导出聊天备份');
+    // 保留和替换什么、哪些楼层不处理收在标题的 ⓘ 里
+    expect(text).not.toContain('番外楼');
+    expect(tipsOf(dialog()!)).toContain('在各页面手动添加、修改的物品、角色、计划等保留');
+    expect(tipsOf(dialog()!)).toContain('番外楼');
   });
 
   it('未完成提示显示已完成层数和停下的楼层;处理中不显示;运行开始后新增的楼层不计入,翻页的楼层不算完成', async () => {
@@ -242,8 +253,7 @@ describe('全部重新摘要的界面', () => {
     mountPage(); await nextTick();
     await click(entry());
     const text = textOf(dialog()!);
-    expect(text).toContain('上次的全部重新摘要没有完成：已完成 2/4 层，停在 #5。');
-    expect(text).toContain('继续：只处理还没有重新摘要的 2 层，每层请求一次 AI，共 2 次摘要请求；失败重试和合并总结另外产生请求。');
+    expect(text).toContain('上次的全部重新摘要没有完成：已完成 2/4 层，停在 #5。继续还需 2 次摘要请求，失败重试和合并总结另计。');
 
     const progress: string[] = [];
     vi.mocked(client.requestViaMainApi).mockImplementation(async () => {
@@ -270,7 +280,7 @@ describe('全部重新摘要的界面', () => {
     await click(entry());
     await click(button(dialog(), '重新开始…'));
     let text = textOf(dialog()!);
-    expect(text).toContain('按楼层顺序重新摘要 #1–#7 的 4 层 AI 回复，每层请求一次 AI，共 4 次摘要请求');
+    expect(text).toContain('按楼层顺序重新摘要 #1–#7 的 4 层 AI 回复，共 4 次摘要请求');
     expect(text).toContain('开始后放弃上次未完成的进度（已完成 2/4 层）。');
 
     const input = all(dialog()!).find(n => n.type === 'input')!;
@@ -284,7 +294,7 @@ describe('全部重新摘要的界面', () => {
     await nextTick();
     text = textOf(dialog()!);
     expect(text).toContain('#4 不是可以重新摘要的 AI 回复，从之后的 #5 开始。');
-    expect(text).toContain('按楼层顺序重新摘要 #5–#7 的 2 层 AI 回复，每层请求一次 AI，共 2 次摘要请求');
+    expect(text).toContain('按楼层顺序重新摘要 #5–#7 的 2 层 AI 回复，共 2 次摘要请求');
 
     let started: Record<string, unknown> | undefined;
     vi.mocked(client.requestViaMainApi).mockImplementation(async () => {
@@ -314,22 +324,23 @@ describe('全部重新摘要的界面', () => {
 
 describe('未摘要楼层里「延后摘要」的说明', () => {
   const NOTE = '已设置「延后摘要」';
-  it('设了延后摘要、开着自动摘要时说明最近几条回复先不写；不延后或自动摘要关着时不显示', async () => {
+  it('设了延后摘要、开着自动摘要时，「正常等待」的 ⓘ 里说明最近几条回复先不写；不延后或自动摘要关着时没有这句', async () => {
     Object.assign(settings.apiSettings, { autoSummaryEnabled: true, summaryDelayFloors: 0 });
     useChat(story(4, 2));
     mountPage(); await nextTick();
     const panel = () => byClass('bbs-backfill')!;
     expect(textOf(panel())).toContain('未摘要楼层');
-    expect(textOf(panel())).not.toContain(NOTE);
+    expect(tipsOf(panel())).not.toContain(NOTE);
 
     settings.apiSettings.summaryDelayFloors = 1; await nextTick();
-    expect(textOf(panel())).toContain('已设置「延后摘要」（延后 1 条回复），到时自动摘要。');
+    expect(tipsOf(panel())).toContain('已设置「延后摘要」（延后 1 条回复），到时自动摘要。');
+    expect(textOf(panel())).not.toContain(NOTE);
 
     settings.apiSettings.summaryDelayFloors = 2; await nextTick();
-    expect(textOf(panel())).toContain('（延后 2 条回复）');
+    expect(tipsOf(panel())).toContain('（延后 2 条回复）');
 
     settings.apiSettings.autoSummaryEnabled = false; await nextTick();
-    expect(textOf(panel())).not.toContain(NOTE);
+    expect(tipsOf(panel())).not.toContain(NOTE);
   });
 });
 
@@ -353,7 +364,7 @@ describe('待补摘和正常等待分开处理', () => {
     await click(button(dialog(), '取消'));
     expect(client.requestViaMainApi).not.toHaveBeenCalled();
     await click(byClass('bbs-backfill-btn')!);
-    await click(button(dialog(), '开始'));
+    await click(button(dialog(), '开始补摘'));
     await currentSummaryPromise(); await nextTick();
     expect(leafOf(chat[3])).toBeTruthy();
     expect(leafOf(chat[5])).toBeTruthy();

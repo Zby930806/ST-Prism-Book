@@ -121,7 +121,7 @@ describe('手动生成', () => {
     expect(worldbookRun.error).toContain('还没有写入目标');
     tavern.ctx.chatMetadata.world_info = '不存在的书';
     await generateSuggestions();
-    expect(worldbookRun.error).toContain('不存在：可能已被删除或改名');
+    expect(worldbookRun.error).toContain('默认的世界书「不存在的书」不存在');
     tavern.ctx.chatMetadata.world_info = BOOK;
     worldbookSettings.channel.url = '';
     await generateSuggestions();

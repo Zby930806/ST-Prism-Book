@@ -24,6 +24,6 @@ const monoStyle = computed(() => ({ width: `${props.size}px`, height: `${props.s
 </template>
 
 <style scoped>
-.pa { flex: 0 0 auto; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px var(--bbs-line); }
-.pa-mono { display: inline-flex; align-items: center; justify-content: center; background: var(--bbs-accent-soft); color: var(--bbs-accent); font-family: var(--bbs-font-reading); font-weight: 650; line-height: 1; user-select: none; }
+.pa { flex: 0 0 auto; border-radius: 50%; object-fit: cover; }
+.pa-mono { display: inline-flex; align-items: center; justify-content: center; background: var(--bbs-accent-soft); color: var(--bbs-accent); font-family: var(--bbs-font-reading); font-weight: 600; line-height: 1; user-select: none; }
 </style>
